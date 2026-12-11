@@ -231,7 +231,7 @@ jobs:
 
           # Build with environment-specific flags (CI mode - skips duplicate checks)
           # Use build:ci:staging if you added it, otherwise just run vite directly
-          if npm run | grep -q "build:ci:staging"; then
+          if grep -q "build:ci:staging" <<< "$(npm run)"; then
             npm run build:ci:staging
           else
             # Fallback for if script not found (shouldn't happen now but for resilience)
@@ -251,7 +251,7 @@ jobs:
           ls -lh dist/ || true
 
           # Security hardening validation - no source maps in production builds
-          if find dist -name "*.map" | grep -q .; then
+          if [ -n "$(find dist -name '*.map' -print -quit)" ]; then
             echo "::warning::Source maps found in build (may be okay for staging)"
             # Don't fail for staging, but log for awareness
           fi
@@ -265,7 +265,7 @@ jobs:
 
           # Build for production without running checks (they already ran in other jobs)
           # Use CI build script if available, otherwise run vite directly
-          if npm run | grep -q "build:ci"; then
+          if grep -q "build:ci" <<< "$(npm run)"; then
             echo "Using CI build script..."
             npm run build:ci
           else
