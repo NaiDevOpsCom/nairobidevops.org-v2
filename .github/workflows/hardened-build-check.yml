@@ -101,7 +101,7 @@ jobs:
 
       - name: Verify No Source Maps
         run: |
-          if find dist -name "*.map" | grep -q .; then
+          if [ -n "$(find dist -name '*.map' -print -quit)" ]; then
             echo "::error::Source maps found in hardened build! Hardening failed."
             exit 1
           else

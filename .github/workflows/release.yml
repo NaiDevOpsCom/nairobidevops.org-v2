@@ -142,9 +142,9 @@ jobs:
 
           # Auto-detect from commit history
           BUMP="patch"
-          if git log "$RANGE" --format="%s %b" | grep -qE "BREAKING CHANGE|!: ?"; then
+          if grep -qE "BREAKING CHANGE|!: ?" <<< "$(git log "$RANGE" --format="%s %b")"; then
             BUMP="major"
-          elif git log "$RANGE" --format="%s" | grep -qE "^feat(\(.*\))?:"; then
+          elif grep -qE "^feat(\(.*\))?:" <<< "$(git log "$RANGE" --format="%s")"; then
             BUMP="minor"
           fi
           # Hotfix override — force patch regardless of commit content
@@ -202,7 +202,7 @@ jobs:
           TAG_EXISTS=false
           RELEASE_EXISTS=false
 
-          if git tag -l "v${V}" | grep -q .; then
+          if [ -n "$(git tag -l "v${V}")" ]; then
             TAG_EXISTS=true
           fi
 
