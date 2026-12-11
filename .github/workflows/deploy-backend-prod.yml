@@ -121,7 +121,7 @@ jobs:
             fi
           else
             KEY_CONTENT="$SSH_PRIVATE_KEY"
-            if printf '%s' "$KEY_CONTENT" | grep -q '\\n'; then
+            if grep -q '\\n' <<< "$KEY_CONTENT"; then
               KEY_CONTENT="$(printf '%s' "$KEY_CONTENT" | sed 's/\\n/\n/g')"
             fi
             printf '%s\n' "$KEY_CONTENT" | sed 's/\r$//' > ~/.ssh/id_rsa
