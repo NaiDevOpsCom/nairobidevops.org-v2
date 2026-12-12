@@ -226,10 +226,17 @@ export function useJobs(filters: JobFilters): UseJobsResult {
       };
 
       const queryString = buildQueryString(activeFilters);
-      const apiBase = import.meta.env.VITE_API_URL ?? "/job";
+      const apiBase = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
       const url = `${apiBase}/?action=jobs&${queryString}`;
 
-      const timeout = setTimeout(() => controller.abort(), 15000);
+      // Track whether this abort came from our own timeout. An abort caused by
+      // effect cleanup or a newer request is expected and should stay silent,
+      // but a timeout must surface as an error or the loading state never ends.
+      let timedOut = false;
+      const timeout = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, 15000);
 
       try {
         const response = await fetch(url, { signal: controller.signal });
@@ -245,13 +252,13 @@ export function useJobs(filters: JobFilters): UseJobsResult {
         }
 
         setJobs(data.jobs);
-        setTotal(data.total);
-        setTotalPages(data.total_pages);
-        setLastUpdated(data.last_updated);
+        setTotal(Number.isFinite(data.total) ? data.total : 0);
+        setTotalPages(Number.isFinite(data.total_pages) ? data.total_pages : 0);
+        setLastUpdated(typeof data.last_updated === "string" ? data.last_updated : null);
 
         // Compute the human-readable age here (inside an effect) so that
         // the component never needs to call Date.now() during render.
-        if (data.last_updated) {
+        if (typeof data.last_updated === "string" && data.last_updated) {
           const fetchedAt = Date.now();
           const hours = Math.floor((fetchedAt - Date.parse(data.last_updated)) / (1000 * 60 * 60));
           setLastSync(hours < 1 ? "Just now" : `${hours}h ago`);
@@ -259,11 +266,13 @@ export function useJobs(filters: JobFilters): UseJobsResult {
           setLastSync("—");
         }
 
+        clearTimeout(timeout);
         setIsLoading(false);
       } catch (err) {
         clearTimeout(timeout);
-        // Ignore AbortError — it's expected when a newer request cancels this one
-        if (err instanceof Error && err.name === "AbortError") return;
+        // Ignore AbortError — it's expected when a newer request or unmount
+        // cancels this one. A timeout abort is not expected, so fall through.
+        if (!timedOut && err instanceof Error && err.name === "AbortError") return;
 
         console.error("[useJobs] fetch failed:", err);
         setIsError(true);
