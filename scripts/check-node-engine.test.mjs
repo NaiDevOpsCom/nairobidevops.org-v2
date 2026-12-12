@@ -65,6 +65,13 @@ test("manual when no Node version satisfies every constraint", () => {
   assert.equal(r.status, "manual");
 });
 
+test("ok when the current range is unset and every dependency range is universal", () => {
+  // Empty constraints intersect to everything, so there is nothing to bump.
+  const r = evaluateEngines(null, ["*", ">=0"]);
+  assert.equal(r.status, "ok");
+  assert.deepEqual(r.incompatible, []);
+});
+
 test("ignores universal dependency ranges when the current range is unset", () => {
   // Semver normalises `*`, `>=0`, and `>=0.0.0` to the universal range; none
   // of them should be listed as an incompatibility.
