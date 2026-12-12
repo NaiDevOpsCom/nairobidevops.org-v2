@@ -64,8 +64,10 @@ runs:
           # mount vanished, or Passenger refused the app.
           # `|| CODE=000` on the assignment (not `|| echo 000` inside it) so a
           # transport failure replaces the code instead of appending to it.
+          # 1 MiB cap: a health response is tiny, but 10 KiB can truncate a
+          # verbose JSON error body and hide the reason the mount failed.
           CODE="$(curl -sS -o "$BODY_FILE" -w '%{http_code}' \
-            --connect-timeout 10 --max-time 30 --max-filesize 10240 \
+            --connect-timeout 10 --max-time 30 --max-filesize 1048576 \
             "$BASE/job/health")" || CODE="000"
 
           echo "Attempt $i/$MAX_RETRIES: HTTP $CODE"

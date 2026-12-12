@@ -15,7 +15,7 @@
  *
  * Exit codes: 0 = pass, 1 = findings at or above the level, 2 = unusable report.
  */
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 export const LEVELS = ["info", "low", "moderate", "high", "critical"];
@@ -231,8 +231,18 @@ function main(argv) {
   return EXIT_CODES.pass;
 }
 
+// Resolve argv[1] through realpath before comparing: a symlinked entry point
+// (e.g. `node ./link-to-audit-gate.mjs`) otherwise fails the equality test and
+// the CLI silently exits 0 without evaluating the report.
+let entryPoint = process.argv[1];
+try {
+  entryPoint = realpathSync(entryPoint);
+} catch {
+  // argv[1] may not exist (e.g. `node -e`); fall back to the raw path.
+}
+
 const invokedDirectly =
-  process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+  entryPoint && import.meta.url === pathToFileURL(entryPoint).href;
 
 if (invokedDirectly) {
   process.exitCode = main(process.argv.slice(2));

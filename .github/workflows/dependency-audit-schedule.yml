@@ -13,10 +13,10 @@
 # and the same threshold the required `(security)` check uses — so the schedule
 # and the PR gate can never disagree.
 #
-# It is deliberately NOT wired into branch protection: it has no PR context, it
-# must never block a merge, and a registry outage should not page on call. The
-# retry loop below only retries unusable reports (registry/advisory endpoint
-# unreachable) and fails closed afterwards, same as security-validation.yml.
+# It is deliberately NOT wired into branch protection: it has no PR context and
+# must never block a merge. A registry outage does still fail the run (after the
+# retries below), which is intentional: a scheduled audit that cannot run must
+# page on call rather than report a silent pass, same as security-validation.yml.
 
 name: Scheduled Dependency Audit
 
@@ -57,16 +57,27 @@ jobs:
       # the repository's default branch, but the lockfile that moves first is
       # pre-staging's: Dependabot targets pre-staging and main is promoted from
       # it. Audit the leading edge explicitly rather than whichever branch the
-      # scheduler happened to run from.
-      - name: Checkout Repository
+      # scheduler happened to run from. This checkout owns the workspace root,
+      # so the shared cache action's workspace-relative paths stay correct.
+      - name: Checkout audited ref
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # `github.event.inputs` (not `inputs`) so the expression also
           # resolves on `schedule`, where the dispatch payload is absent.
           ref: ${{ github.event.inputs.ref || 'pre-staging' }}
 
+      # The gate script must come from the workflow revision, not from the ref
+      # being audited. A missing `scripts/audit-gate.mjs` at the selected ref
+      # would otherwise remove the gate itself and make the run look clean.
+      # This checkout runs second and lives in its own subdirectory, so it
+      # cannot be wiped by (or overwrite) the audited tree above.
+      - name: Checkout gate (workflow revision)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: gate
+
       - name: Setup Node.js and caches
-        uses: ./.github/actions/cache-vite-npm
+        uses: ./gate/.github/actions/cache-vite-npm
         with:
           node-version: ${{ env.NODE_VERSION }}
 
@@ -92,7 +103,7 @@ jobs:
             npm audit --json > audit-results.json 2> audit-stderr.txt || true
 
             rc=0
-            summary="$(node "$GITHUB_WORKSPACE/scripts/audit-gate.mjs" \
+            summary="$(node "$GITHUB_WORKSPACE/gate/scripts/audit-gate.mjs" \
               --level "$AUDIT_FAIL_LEVEL" \
               --report audit-results.json 2>&1)" || rc=$?
 

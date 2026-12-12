@@ -67,6 +67,17 @@ jobs:
             echo "::error::package-lock.json is required"
             exit 1
           fi
+
+          # The pinned copy above must stay in the same major as the
+          # devDependency in frontend/package.json: both validate this same
+          # lockfile in the same PR, so a major split means they can disagree.
+          declared_major="$(node -p "require('./package.json').devDependencies['lockfile-lint'].match(/\d+/)[0]")"
+          pinned_major="${LOCKFILE_LINT_VERSION%%.*}"
+          if [ "$declared_major" != "$pinned_major" ]; then
+            echo "::error::LOCKFILE_LINT_VERSION ${LOCKFILE_LINT_VERSION} is not the same major as frontend/package.json's lockfile-lint (${declared_major}.x)"
+            exit 1
+          fi
+
           npm install -g --ignore-scripts "lockfile-lint@${LOCKFILE_LINT_VERSION}"
           lockfile-lint \
             --path package-lock.json \
@@ -150,8 +161,10 @@ jobs:
           # file for the rationale.
           config-file: .github/dependency-review-config.yml
           # Pass the caller's fail-level through explicitly so the action input
-          # and the config file agree.
-          fail-on-severity: ${{ inputs.fail-level }}
+          # and the config file agree. dependency-review-action has no `info`
+          # level (low is its minimum), so map `info` to `low` instead of
+          # handing it a value it silently ignores.
+          fail-on-severity: ${{ inputs.fail-level == 'info' && 'low' || inputs.fail-level }}
           # Summary comments stay disabled: the caller
           # (hardened-build-check.yml) grants only pull-requests: read.
           comment-summary-in-pr: never

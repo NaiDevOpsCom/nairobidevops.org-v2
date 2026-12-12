@@ -94,6 +94,7 @@ Thumbs.db
 .env
 .env.local
 .env.*
+!.env.example
 .env.staging
 .env.production
 *.env.php

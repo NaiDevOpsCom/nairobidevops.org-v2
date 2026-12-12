@@ -194,8 +194,8 @@ test("formatSummary lists every severity and explains an unusable report", () =>
   );
 });
 
-test("the real frontend lockfile report shape is accepted", () => {
-  // Captured shape of `npm audit --json` for a clean tree, so a future npm
+test("an npm-style clean report shape is accepted", () => {
+  // Hand-written shape of `npm audit --json` for a clean tree, so a future npm
   // output change shows up here rather than as a red required check.
   const result = evaluateAudit(
     JSON.stringify({

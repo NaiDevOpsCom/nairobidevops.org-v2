@@ -166,6 +166,17 @@ function CompanyLogo({
   return <Briefcase className="h-5 w-5 text-muted-foreground" />;
 }
 
+/**
+ * Resolve days until a role closes. Prefer the API value, but fall back to
+ * `closes_at` so the card badge and the "closing soon" counter agree even when
+ * `days_remaining` is null.
+ */
+function resolveDaysRemaining(job: Job): number | null {
+  if (job.days_remaining !== null) return job.days_remaining;
+  if (!job.closes_at) return null;
+  return Math.ceil((new Date(job.closes_at).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+}
+
 /** Expiry urgency indicator shown on each job card. */
 function UrgencyIndicator({ job }: { readonly job: Job }) {
   if (job.closes_at === null) {
@@ -177,13 +188,7 @@ function UrgencyIndicator({ job }: { readonly job: Job }) {
     );
   }
 
-  const days =
-    job.days_remaining ??
-    (job.closes_at
-      ? Math.ceil(
-          (new Date(job.closes_at).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24)
-        )
-      : null);
+  const days = resolveDaysRemaining(job);
 
   if (days === null) {
     return (
@@ -194,7 +199,16 @@ function UrgencyIndicator({ job }: { readonly job: Job }) {
     );
   }
 
-  if (days <= 0) {
+  if (days < 0) {
+    return (
+      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/50" aria-hidden="true" />{" "}
+        Closed
+      </span>
+    );
+  }
+
+  if (days === 0) {
     return (
       <span className="flex items-center gap-1.5 text-xs font-semibold text-destructive">
         <span
@@ -251,7 +265,7 @@ function JobCard({ job }: { readonly job: Job }) {
       {/* Featured badge */}
       {isFeatured && (
         <div className="absolute -top-2 left-4">
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-primary/20 text-blue-700 dark:text-blue-300 border border-primary/30">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-primary/20 text-blue-200 border border-primary/30">
             ⭐ Featured
           </span>
         </div>
@@ -643,8 +657,6 @@ export default function Jobs() {
         if (err instanceof Error && err.name !== "AbortError") {
           console.error("Failed to fetch job count:", err);
         }
-      } finally {
-        // Allow retry after transient failure: only mark fetched on success.
       }
     };
 
@@ -655,9 +667,10 @@ export default function Jobs() {
     return () => controller.abort();
   }, [allJobsFetched]);
 
-  const closingSoonCount = allJobsForCounting.filter(
-    (j) => j.days_remaining !== null && j.days_remaining <= 7
-  ).length;
+  const closingSoonCount = allJobsForCounting.filter((j) => {
+    const days = resolveDaysRemaining(j);
+    return days !== null && days <= 7;
+  }).length;
 
   return (
     <div className="min-h-screen bg-background text-foreground">
