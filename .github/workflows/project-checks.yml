@@ -44,5 +44,4 @@ jobs:
         run: npm run test:root
 
       - name: Run root checks
-        working-directory: frontend
         run: npm run check
