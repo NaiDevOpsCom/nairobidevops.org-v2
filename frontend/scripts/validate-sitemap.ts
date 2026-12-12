@@ -139,7 +139,7 @@ function validateUrlBlock(block: string, seenUrls: Set<string>): void {
     return;
   }
 
-  const loc = locMatch[1];
+  const loc = locMatch[1].trim();
 
   // HTTPS check
   if (!loc.startsWith("https://")) {
@@ -161,7 +161,7 @@ function validateUrlBlock(block: string, seenUrls: Set<string>): void {
 
   // Lastmod date validation
   if (lastmodMatch) {
-    validateLastmod(lastmodMatch[1], loc);
+    validateLastmod(lastmodMatch[1].trim(), loc);
   }
 }
 

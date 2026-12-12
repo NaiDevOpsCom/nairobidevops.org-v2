@@ -267,7 +267,7 @@
       stopAnalytics();
       const show = function () {
         if (document.body) {
-          openBanner();
+          if (readDecision() === null) openBanner();
         } else {
           document.addEventListener(
             "DOMContentLoaded",

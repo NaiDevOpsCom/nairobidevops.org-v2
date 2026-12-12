@@ -1,0 +1,145 @@
+# Scheduled dependency audit for `pre-staging`.
+#
+# Why this exists: required checks only run when someone opens or pushes a PR,
+# and Dependabot's version-update PRs arrive weekly. A security advisory that
+# lands in between was invisible until the next PR happened to break on it
+# (that is exactly what happened on 2026-12-01: three advisories were published
+# and the first signal was four red Dependabot PRs on 2026-12-07).
+#
+# This workflow turns that into a scheduled signal: it audits the current
+# `pre-staging` lockfile on a daily cadence and fails the run when any finding
+# is at or above `moderate`, so GitHub's failed-scheduled-workflow notification
+# is the alert. The verdict comes from scripts/audit-gate.mjs — the same module
+# and the same threshold the required `(security)` check uses — so the schedule
+# and the PR gate can never disagree.
+#
+# It is deliberately NOT wired into branch protection: it has no PR context and
+# must never block a merge. A registry outage does still fail the run (after the
+# retries below), which is intentional: a scheduled audit that cannot run must
+# page on call rather than report a silent pass, same as security-validation.yml.
+
+name: Scheduled Dependency Audit
+
+on:
+  schedule:
+    # 06:17 UTC daily — off the hour to avoid the :00 runner/registry rush.
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref whose lockfile should be audited"
+        required: false
+        default: "pre-staging"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "22"
+  AUDIT_FAIL_LEVEL: "moderate"
+
+jobs:
+  dependency-audit:
+    name: Dependency Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      # Scheduled workflows always execute the copy of this file that lives on
+      # the repository's default branch, but the lockfile that moves first is
+      # pre-staging's: Dependabot targets pre-staging and main is promoted from
+      # it. Audit the leading edge explicitly rather than whichever branch the
+      # scheduler happened to run from. This checkout owns the workspace root,
+      # so the shared cache action's workspace-relative paths stay correct.
+      - name: Checkout audited ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # `github.event.inputs` (not `inputs`) so the expression also
+          # resolves on `schedule`, where the dispatch payload is absent.
+          ref: ${{ github.event.inputs.ref || 'pre-staging' }}
+
+      # The gate script must come from the workflow revision, not from the ref
+      # being audited. A missing `scripts/audit-gate.mjs` at the selected ref
+      # would otherwise remove the gate itself and make the run look clean.
+      # This checkout runs second and lives in its own subdirectory, so it
+      # cannot be wiped by (or overwrite) the audited tree above.
+      - name: Checkout gate (workflow revision)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: gate
+
+      - name: Setup Node.js and caches
+        uses: ./gate/.github/actions/cache-vite-npm
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install Dependencies
+        run: |
+          echo "📦 Installing dependencies from the committed lockfile..."
+          npm ci --ignore-scripts --no-audit --no-fund
+
+      # Exit codes from audit-gate.mjs: 0 = pass, 1 = findings at/above level,
+      # 2 = unusable report (retry, then fail closed). `npm audit`'s own exit
+      # code is ignored on purpose: it cannot distinguish findings from an
+      # unreachable advisory endpoint.
+      - name: Run NPM Audit
+        env:
+          # The ref the checkout actually used, for an accurate summary line
+          # (GITHUB_REF_NAME is the scheduler's branch, not the audited one).
+          AUDIT_REF: ${{ github.event.inputs.ref || 'pre-staging' }}
+        run: |
+          echo "🔍 Auditing the lockfile at threshold '${AUDIT_FAIL_LEVEL}'..."
+
+          attempt=1
+          while [ "$attempt" -le 3 ]; do
+            npm audit --json > audit-results.json 2> audit-stderr.txt || true
+
+            rc=0
+            summary="$(node "$GITHUB_WORKSPACE/gate/scripts/audit-gate.mjs" \
+              --level "$AUDIT_FAIL_LEVEL" \
+              --report audit-results.json 2>&1)" || rc=$?
+
+            printf '%s\n' "$summary"
+
+            case "$rc" in
+              0|1)
+                {
+                  echo "### Scheduled dependency audit"
+                  echo
+                  echo "Threshold: \`${AUDIT_FAIL_LEVEL}\` · ref: \`${AUDIT_REF}\` · audited commit: \`$(git -C "$GITHUB_WORKSPACE" rev-parse --short=12 HEAD)\`"
+                  echo
+                  echo '```'
+                  printf '%s\n' "$summary"
+                  echo '```'
+                } >> "$GITHUB_STEP_SUMMARY"
+                exit "$rc"
+                ;;
+            esac
+
+            echo "::warning::npm audit returned no usable report (attempt ${attempt}/3)."
+            sed -n '1,15p' audit-stderr.txt 2>/dev/null || true
+            attempt=$((attempt + 1))
+            if [ "$attempt" -le 3 ]; then
+              sleep $(( (attempt - 1) * 15 ))
+            fi
+          done
+
+          echo "::error::npm audit could not complete after 3 attempts - the npm registry or its advisory endpoint was unreachable. This is an infrastructure failure, not a dependency finding; re-run the workflow."
+          exit 1
+
+      - name: Upload Audit Report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scheduled-audit-results
+          path: frontend/audit-results.json
+          retention-days: 30
+          if-no-files-found: warn

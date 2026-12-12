@@ -42,7 +42,7 @@ jobs:
           fetch-depth: 0 # Need full history for dependency review on PRs
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
           cache: "npm"
@@ -55,13 +55,30 @@ jobs:
       # --allowed-hosts npm is enforced. Pin the tool version and resolve it
       # independently of the project lockfile.
       - name: Validate Lockfile Integrity
+        # Keep this in step with the `lockfile-lint` devDependency in
+        # frontend/package.json. The install must stay independent of the
+        # project lockfile (see the comment above), but the two copies must not
+        # be different majors: they validate the same file in the same PR.
+        env:
+          LOCKFILE_LINT_VERSION: "5.1.1"
         run: |
-          echo "🔒 Validating lockfile with lockfile-lint..."
+          echo "🔒 Validating lockfile with lockfile-lint ${LOCKFILE_LINT_VERSION}..."
           if [ ! -f package-lock.json ]; then
             echo "::error::package-lock.json is required"
             exit 1
           fi
-          npm install -g --ignore-scripts lockfile-lint@4.14.1
+
+          # The pinned copy above must stay in the same major as the
+          # devDependency in frontend/package.json: both validate this same
+          # lockfile in the same PR, so a major split means they can disagree.
+          declared_major="$(node -p "require('./package.json').devDependencies['lockfile-lint'].match(/\d+/)[0]")"
+          pinned_major="${LOCKFILE_LINT_VERSION%%.*}"
+          if [ "$declared_major" != "$pinned_major" ]; then
+            echo "::error::LOCKFILE_LINT_VERSION ${LOCKFILE_LINT_VERSION} is not the same major as frontend/package.json's lockfile-lint (${declared_major}.x)"
+            exit 1
+          fi
+
+          npm install -g --ignore-scripts "lockfile-lint@${LOCKFILE_LINT_VERSION}"
           lockfile-lint \
             --path package-lock.json \
             --type npm \
@@ -133,7 +150,7 @@ jobs:
       # reported instead of being masked by an unrelated failure above.
       - name: Dependency Review (PR only)
         if: ${{ !cancelled() && github.event.pull_request != null }}
-        uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           base-ref: ${{ github.event.pull_request.base.sha }}
           head-ref: ${{ github.event.pull_request.head.sha }}
@@ -144,8 +161,10 @@ jobs:
           # file for the rationale.
           config-file: .github/dependency-review-config.yml
           # Pass the caller's fail-level through explicitly so the action input
-          # and the config file agree.
-          fail-on-severity: ${{ inputs.fail-level }}
+          # and the config file agree. dependency-review-action has no `info`
+          # level (low is its minimum), so map `info` to `low` instead of
+          # handing it a value it silently ignores.
+          fail-on-severity: ${{ inputs.fail-level == 'info' && 'low' || inputs.fail-level }}
           # Summary comments stay disabled: the caller
           # (hardened-build-check.yml) grants only pull-requests: read.
           comment-summary-in-pr: never
