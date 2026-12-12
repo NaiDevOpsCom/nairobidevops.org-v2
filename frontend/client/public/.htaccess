@@ -86,9 +86,10 @@ Options -MultiViews
   RewriteBase /
 
   # Canonical host: send www to the apex with a permanent redirect.
-  # Matches only www.nairobidevops.org, so staging and other domains are untouched.
+  # Matches only www.nairobidevops.org (optionally with a port), so staging and
+  # other domains are untouched.
   # Runs before every other rule so Django never sees the www host.
-  RewriteCond %{HTTP_HOST} ^www\.nairobidevops\.org$ [NC]
+  RewriteCond %{HTTP_HOST} ^www\.nairobidevops\.org(:[0-9]+)?$ [NC]
   RewriteRule ^(.*)$ https://nairobidevops.org/$1 [R=301,L]
 
   # Prevent directory indexing and folder name conflicts
