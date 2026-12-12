@@ -152,19 +152,21 @@ function getSafePathSegments($cacheFile, $responsesDir) {
 }
 
 function proxySafeCachePath($cacheFile) {
+    // Storage failures are not security violations: return null so the caller
+    // degrades to a cache miss / skipped write instead of a hard 403.
     $cacheRoot = ensureDirectoryExists(getProxyCacheDir());
     if ($cacheRoot === false || $cacheRoot === '') {
-        proxyJsonError('Forbidden', 403);
+        return null;
     }
     $responsesDir = ensureDirectoryExists($cacheRoot . DIRECTORY_SEPARATOR . 'api_responses');
     if ($responsesDir === false) {
-        proxyJsonError('Forbidden', 403);
+        return null;
     }
     $canonicalSegments = getSafePathSegments($cacheFile, $responsesDir);
     $safePath = $responsesDir . DIRECTORY_SEPARATOR . implode(DIRECTORY_SEPARATOR, $canonicalSegments);
     $parentDir = dirname($safePath);
     if (ensureDirectoryExists($parentDir) === false) {
-        proxyJsonError('Forbidden', 403);
+        return null;
     }
     if (!proxyIsPathWithinRoot($safePath, $responsesDir)) {
         proxyJsonError('Forbidden', 403);
@@ -174,6 +176,9 @@ function proxySafeCachePath($cacheFile) {
 
 function proxyServeCache($cacheFile, $cacheTTL, $contentType = 'application/json; charset=utf-8') {
     $cacheFile = proxySafeCachePath($cacheFile);
+    if ($cacheFile === null) {
+        return;
+    }
     if (file_exists($cacheFile) && (time() - filemtime($cacheFile) < $cacheTTL)) {
         $data = file_get_contents($cacheFile);
         if ($data) {
@@ -187,6 +192,9 @@ function proxyServeCache($cacheFile, $cacheTTL, $contentType = 'application/json
 
 function proxyWriteCache($cacheFile, $data) {
     $cacheFile = proxySafeCachePath($cacheFile);
+    if ($cacheFile === null) {
+        return;
+    }
     file_put_contents($cacheFile . '.tmp', $data, LOCK_EX);
     rename($cacheFile . '.tmp', $cacheFile);
 }
