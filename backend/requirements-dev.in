@@ -1,0 +1,9 @@
+-r requirements.in
+pytest
+pytest-django
+ruff
+mypy
+django-stubs
+pip-audit
+pip-tools
+types-PyMySQL

@@ -1,0 +1,11 @@
+# Top-level runtime pins. Compile with:
+#   pip-compile --generate-hashes --allow-unsafe -o requirements.txt requirements.in
+# Install (server and CI):
+#   pip install --require-hashes --only-binary=:all: -r requirements.txt
+Django>=5.2,<5.3
+PyMySQL>=1.1,<2
+# Needed by PyMySQL for MySQL 8 caching_sha2_password. Check it has a wheel
+# compatible with the host's glibc in a scratch venv before relying on it.
+cryptography
+# Added later, after a wheel check on the host (Task Plan L7, L10):
+#   httpx, pydantic, lxml, PyYAML

@@ -1,0 +1,186 @@
+# NDC Jobs backend (Django)
+
+Task Plan v3.1 steps **L1 to L6**: settings, mount parity, models and migrations, the role
+classifier and the eligibility rules. Collectors, pipeline, the real API and pages are not here
+yet (L4a and L7 onwards). Source of truth: System Design v2.1, Task Plan v3.1.
+
+## What is in the scaffold
+
+| Path | Purpose |
+|---|---|
+| `config/bootstrap.py` | The one shared bootstrap: loads the env file, installs the PyMySQL shim. Used by `manage.py`, WSGI, pytest and mypy |
+| `config/settings/` | `base`, `local`, `production` (used for staging and production). Selected by `DJANGO_ENV` |
+| `config/urls.py` | Secret-path admin first, catalog routes, slug catch-all reserved for last |
+| `apps/common/` | `MonitoredCommand` (heartbeat, `GET_LOCK`, JSON log line), `heartbeat.ping`, `check_setup` smoke command |
+| `apps/catalog/` | `/health` (keeps the `python` key; 503 if the DB is down) |
+| `apps/{sources,ingest,notify,stats,submissions}/` | Empty app shells, filled from L4 on |
+| `deploy/passenger_wsgi.py.example` | Template for the server app root (Phase D, do not deploy yet) |
+| `requirements*.in / .txt` | Hash-pinned lockfiles, wheels-only install |
+
+## Run it locally
+
+Prerequisites: Python 3.12, MySQL 8.0.x running locally, `make` (optional).
+
+### 1. Create the database
+
+```sql
+CREATE DATABASE ndc_jobs_local CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE USER 'ndc_jobs'@'localhost' IDENTIFIED BY 'choose-a-password';
+GRANT ALL PRIVILEGES ON ndc_jobs_local.* TO 'ndc_jobs'@'localhost';
+-- the test runner creates and drops test_ndc_jobs_local, so it needs this too:
+GRANT ALL PRIVILEGES ON `test\_ndc\_jobs\_local`.* TO 'ndc_jobs'@'localhost';
+```
+
+### 2. Install
+
+```bash
+cd backend
+python3.12 -m venv .venv
+.venv/bin/pip install --require-hashes --only-binary=:all: -r requirements-dev.txt
+# or: make install
+```
+
+### 3. Configure
+
+```bash
+cp .env.example .env.local
+python3.12 -c "import secrets; print(secrets.token_urlsafe(64))"   # paste into DJANGO_SECRET_KEY
+# edit .env.local: DB_PASSWORD, ADMIN_PATH
+```
+
+`.env.local` is gitignored. Keep `FORCE_SCRIPT_NAME=/job` locally.
+
+### 4. Verify the setup
+
+```bash
+.venv/bin/python manage.py check          # no issues
+.venv/bin/python manage.py migrate        # creates Django's built-in tables
+.venv/bin/python manage.py check_setup    # must print: OK sql_mode=...STRICT_TRANS_TABLES... charset=utf8mb4
+.venv/bin/python manage.py createsuperuser
+```
+
+If `check_setup` reports strict mode is not active, stop: L2 requires it before any migration of ours.
+
+### 5. Start Django
+
+```bash
+.venv/bin/python manage.py runserver 127.0.0.1:8000     # or: make run
+```
+
+Django sees paths **without** `/job` (as on the server). Open `http://127.0.0.1:8000/health`.
+
+### 6. Add the Vite proxy (mount parity, L3)
+
+In `frontend/vite.config.ts`, inside `server`:
+
+```ts
+server: {
+  proxy: {
+    "/job": {
+      target: "http://127.0.0.1:8000",
+      changeOrigin: true,
+      rewrite: (path) => path.replace(/^\/job/, ""),
+    },
+  },
+},
+```
+
+Then run the frontend as usual and check **through the proxy**:
+
+| URL | Expect |
+|---|---|
+| `http://localhost:<vite-port>/job/health` | JSON with `python`, `db: "ok"` |
+| `http://localhost:<vite-port>/job/` | redirects to `/jobs` |
+| `http://localhost:<vite-port>/job/<ADMIN_PATH>/` | Django admin login, CSS loads from `/job/static/...`, form posts stay under `/job/` |
+
+If the admin loads but its CSS or login redirect points at `/static/` or `/admin/` without `/job`, mount parity is broken. Settle that before writing any more URLs (L3 gate).
+
+## Quality gates
+
+```bash
+make gate        # ruff, ruff format --check, mypy, pytest, manage.py check, pip check, pip-audit
+```
+
+The full suite needs MySQL 8: the model and FULLTEXT tests create `test_ndc_jobs_local`.
+Set the `DB_*` variables before `make test` and make sure the test user may create
+that database. Only the health check stubs the DB.
+
+Production-settings check (needs a secret key):
+
+```bash
+DJANGO_ENV=production DJANGO_SECRET_KEY=x ALLOWED_HOSTS=nairobidevops.org FORCE_SCRIPT_NAME=/job .venv/bin/python manage.py check --deploy
+```
+
+Three warnings are expected and deliberate until they are staged in: `W005` (HSTS subdomains), `W021` (HSTS preload), `W008` (SSL redirect, off until we confirm what Passenger forwards). A placeholder secret key also raises `W009`; use a real key to see the true warning set. Anything else is a defect.
+
+## Changing dependencies
+
+Edit `requirements.in` or `requirements-dev.in`, then `make compile`. A package with no wheel
+fails the install by design. **Before adding any new dependency (lxml, pydantic, httpx, PyYAML), test
+the install in a scratch venv on the cPanel host**, because wheel compatibility with the host's
+glibc is not proven by a local install. The same check applies to `cryptography`, already included for
+MySQL 8 authentication.
+
+## Rules to keep
+
+- Every entry point imports `config.bootstrap` first. Never add a second place that loads env or installs the shim.
+- New cron commands extend `MonitoredCommand` and get an `HC_URL_<COMMAND>` entry in `.env.example`.
+- Routes are written without `/job`. Generate URLs with `reverse()`, never hard-code `/job/...`.
+- Job-slug route goes last in `config/urls.py`. Reserved words: `api`, `out`, `health`, `static`, `sitemap.xml`.
+- Do not set `SECURE_PROXY_SSL_HEADER` until what Passenger forwards is confirmed on the host.
+
+## Next steps (Task Plan v3.1)
+
+L4 models and migrations (plus `email_outbox`, `rate_limit_hit`, and the CI check rejecting column drops or renames), then L4a common utilities (`ratelimit`, `safe_fetch`), L5 classifier.
+
+## Models and migrations (L4)
+
+| App | Models |
+|---|---|
+| `catalog` | `Source`, `Company`, `Job`, `Posting`, `SyncRun` |
+| `stats` | `DailyStat`, `MonthlyRollup` |
+| `notify` | `Notification`, `EmailOutbox` |
+| `submissions` | `Submission` (provisional fields, see below) |
+| `common` | `RateLimitHit` |
+
+Apply and test (needs MySQL, the test user must be able to create `test_ndc_jobs_local`):
+
+```bash
+.venv/bin/python manage.py migrate
+make test          # full suite; schema and FULLTEXT tests need a real MySQL 8
+make gate          # adds the migration drift check and the expand-only check
+```
+
+Rules that the tests enforce:
+
+- **Expand-then-contract.** `scripts/check_migrations.py` fails on any column or table drop or
+  rename. A deliberate contract step needs `# allow-contract: <reason>` in the migration file,
+  and only after the release that stopped using the thing has been live for a deploy cycle.
+- **Counters use `db_default`.** Raw `INSERT ... ON DUPLICATE KEY UPDATE` (`apps/common/upsert.py`)
+  skips Python defaults, and strict mode rejects the row. Any new upsert model needs `db_default`
+  on every NOT NULL column that is not in the lookup.
+- **FULLTEXT is migration 0002** (raw SQL). InnoDB only searches committed rows, so tests of it
+  need `django_db(transaction=True)`. Terms under 3 characters must fall back to `LIKE`.
+- **Empty string means unknown** for `location_type` and `salary_period`; the API maps `""` to `null`.
+- `role_type` is a plain string, not an enum, so adding a role never needs a migration.
+
+Provisional: `Submission` fields. PRD v4.1 cites "the 14 fields from PRD v3.1", which is not in
+the project. Reconcile before L16 (adding fields later is expand-only, so this is safe).
+
+## Classifier and eligibility (L5, L6)
+
+Both are pure functions (no database, no network) in `apps/ingest/`.
+
+- `classify.py`: `classify_role(title)` returns `Classification(role_type, track, rule)`. Order: block
+  list first, then positive rules (Security, Data & AI, Core, QA, Product, Software), default
+  `Uncategorised`. `rule` records which rule fired, for audits and the weekly Uncategorised list.
+- `eligibility.py`: `evaluate(EligibilityInput(...))` returns a label plus stored evidence. Only
+  explicit evidence moves a job off `unclear`; conflicts and negations are `unclear`.
+
+Fixing a wrong result: add the title to `tests/golden_titles.py` (classifier) or a case to
+`tests/test_eligibility.py` FIRST, watch it fail, then change the rule. Never filter inside a source
+adapter. The golden set must stay above 95% (it is 100% today); see `test_golden_accuracy_meets_the_prd_bar`.
+
+Known limits, by design: titles only (no description), English only, `Network Engineer` and
+`Systems Engineer` stay `Uncategorised` until an admin promotes them, and `Head of ...` titles are
+classified by their keywords (only director, VP and chief titles are blocked).

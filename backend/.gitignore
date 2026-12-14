@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+*.egg-info/
+
+# Config and secrets: only .env.example is committed
+.env
+.env.*
+!.env.example
+
+# Editor backups (per Task Plan L1)
+*.bak
+
+# Django
+staticfiles/
+db.sqlite3

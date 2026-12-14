@@ -1,0 +1,93 @@
+import pytest
+
+from apps.catalog.models import Job
+from apps.ingest.classify import (
+    BLOCK_RULES,
+    ROLE_RULES,
+    UNCATEGORISED,
+    Classification,
+    Track,
+    classify_role,
+    normalize_title,
+)
+from tests import golden_titles as golden
+
+
+@pytest.mark.parametrize(("title", "expected"), golden.ALL)
+def test_golden_titles(title: str, expected: str) -> None:
+    result = classify_role(title)
+    assert result.role_type == expected, f"{title!r} -> {result.role_type} ({result.rule})"
+
+
+def test_golden_set_is_big_enough_and_has_no_duplicates() -> None:
+    titles = [title for title, _ in golden.ALL]
+    assert len(titles) >= 120
+    non_empty = [t.strip().lower() for t in titles if t.strip()]
+    assert len(non_empty) == len(set(non_empty)), "duplicate golden titles"
+
+
+def test_golden_accuracy_meets_the_prd_bar() -> None:
+    """PRD section 13: classifier accuracy above 95% on the golden set."""
+    hits = sum(classify_role(t).role_type == expected for t, expected in golden.ALL)
+    assert hits / len(golden.ALL) > 0.95
+
+
+def test_block_list_is_checked_before_any_positive_rule() -> None:
+    for title in ("Sales Engineer - DevOps tooling", "Director of Site Reliability Engineering"):
+        result = classify_role(title)
+        assert result.role_type == UNCATEGORISED and result.rule.startswith("block:")
+
+
+def test_default_is_uncategorised_never_a_devops_role() -> None:
+    result = classify_role("Chief Happiness Wizard")
+    assert result == Classification(UNCATEGORISED, None, "block:executive_and_director")
+    result = classify_role("Underwater Basket Weaver")
+    assert result == Classification(UNCATEGORISED, None, "default")
+    assert not result.is_public
+
+
+@pytest.mark.parametrize("title", [None, "", "   ", "\n\t"])
+def test_empty_input_never_raises(title: str | None) -> None:
+    assert classify_role(title).role_type == UNCATEGORISED
+
+
+def test_word_boundaries_not_substrings() -> None:
+    # "sre" inside a word, "qa" inside a word, "sap" inside a word, "eit " endings
+    for title in (
+        "Misreading Coordinator",
+        "Aqaba Port Coordinator",
+        "Sapphire Jeweller",
+        "Zeit Operator",
+    ):
+        assert classify_role(title).role_type == UNCATEGORISED, title
+
+
+def test_normalisation() -> None:
+    assert normalize_title("Full-Stack  Engineer (Node.js)") == "full stack engineer node.js"
+    assert normalize_title("C++ / C# Developer") == "c++ c# developer"
+    assert normalize_title("Sr. SRE") == "sr sre"
+    assert normalize_title("Ingénieur DevOps") == "ingenieur devops"
+    assert normalize_title("R&D Engineer") == "r and d engineer"
+
+
+def test_tracks_match_the_database_choices() -> None:
+    assert {t.value for t in Track} == set(Job.Track.values)
+
+
+def test_every_positive_rule_has_a_unique_name_and_a_track() -> None:
+    names = [name for name, *_ in ROLE_RULES]
+    assert len(names) == len(set(names))
+    assert len({name for name, _ in BLOCK_RULES}) == len(BLOCK_RULES)
+    for _, track, role, _ in ROLE_RULES:
+        assert isinstance(track, Track) and role != UNCATEGORISED
+
+
+def test_public_results_always_carry_a_track() -> None:
+    for title, _ in golden.ALL:
+        result = classify_role(title)
+        assert (result.track is None) == (not result.is_public), title
+
+
+def test_long_titles_are_fast_and_safe() -> None:
+    nasty = "devops " * 2000 + "!" * 5000
+    assert classify_role(nasty).role_type == "DevOps Engineer"

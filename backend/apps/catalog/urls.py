@@ -1,0 +1,12 @@
+from django.urls import path
+from django.views.generic import RedirectView
+
+from . import stub_api, views
+
+urlpatterns = [
+    path("", RedirectView.as_view(url="/jobs", permanent=False)),  # /job/ -> /jobs (React)
+    path("health", views.health, name="health"),
+    # TEMPORARY stubs, replaced in L11/L12 (see stub_api.py)
+    path("api/jobs", stub_api.jobs, name="api-jobs"),
+    path("out/<int:job_id>", stub_api.out, name="out"),
+]

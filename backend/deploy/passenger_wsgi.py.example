@@ -1,0 +1,14 @@
+"""Template for ~/jobsboard/<env>/passenger_wsgi.py on the server (stable app root).
+
+Adds the ``current`` release symlink to the path so a release swap never touches
+Passenger configuration. Do not deploy this until Phase D.
+"""
+
+import os
+import sys
+
+APP_ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(APP_ROOT, "current"))
+os.environ.setdefault("ENV_FILE", os.path.expanduser("~/config/jobsboard-staging.env"))  # or -production
+
+from config.wsgi import application  # noqa: E402,F401

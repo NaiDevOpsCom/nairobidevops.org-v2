@@ -1,0 +1,205 @@
+"""Golden set for ``classify_role`` (Task Plan L5).
+
+Each entry is (title, expected role_type). Titles are grouped by what they prove.
+Add every misclassification you find here BEFORE fixing the rule, so it can never
+come back. ``Uncategorised`` means hidden from the public listing.
+"""
+
+U = "Uncategorised"
+
+# Past bugs and traps named in the task plan and the brief
+REGRESSIONS: list[tuple[str, str]] = [
+    ("Civil Engineer", U),  # let civil engineers into the digest
+    ("Senior Civil Engineer - Roads", U),
+    ("Sales Engineer", U),  # "engineer" must not rescue a sales title
+    ("Sales Engineer - Cloud Security", U),  # block list beats the Security rule
+    ("Pre-Sales Solutions Architect", U),
+    ("Technical Account Manager - AWS", U),
+    ("Director of Engineering", U),
+    ("Director, Platform Engineering", U),  # block list beats the Platform rule
+    ("VP of Infrastructure", U),
+    ("AI Research Scientist", U),
+    ("Machine Learning Research Engineer", U),
+    ("Oracle Finance Analyst", U),
+    ("Oracle ERP Functional Consultant", U),
+    ("SAP Basis Consultant", U),
+    ("Shopify Developer", U),
+    ("WordPress Developer", U),
+    ("React Native Developer", U),  # React Native gigs are out of scope
+    ("Senior React Native Engineer (Mobile)", U),
+    ("Web Designer", U),
+    ("UI/UX Designer", U),
+    ("Product Designer", U),
+    ("Kuweit Operations Associate", U),  # old bare 'eit ' substring must not match anything
+    ("Meeting Room Coordinator", U),
+    ("Marketing Manager", U),
+    ("Product Marketing Manager", U),  # not a Product Manager
+    ("Technical Recruiter", U),
+    ("Security Guard", U),
+    ("Security Sales Executive", U),
+    ("IT Auditor", U),
+    ("Compliance Officer", U),
+    ("Data Entry Clerk", U),
+    ("Data Annotation Specialist", U),
+    ("AI Trainer", U),
+]
+
+# Oracle is also an employer: its cloud roles are real DevOps jobs
+ORACLE_IS_NOT_ALWAYS_FINANCE: list[tuple[str, str]] = [
+    ("OCI DevOps Engineer", "DevOps Engineer"),
+    ("Site Reliability Engineer - Oracle Cloud", "SRE"),
+]
+
+CORE: list[tuple[str, str]] = [
+    ("DevOps Engineer", "DevOps Engineer"),
+    ("Senior DevOps Engineer", "DevOps Engineer"),
+    ("Dev-Ops Engineer", "DevOps Engineer"),
+    ("Sr. DevOps Engineer (Remote)", "DevOps Engineer"),
+    ("DevOps Engineer - Kubernetes & Terraform", "DevOps Engineer"),
+    ("Release Engineer", "DevOps Engineer"),
+    ("Build and Release Engineer", "DevOps Engineer"),
+    ("Site Reliability Engineer", "SRE"),
+    ("SRE", "SRE"),
+    ("Senior SRE - Payments", "SRE"),
+    ("Site-Reliability Engineer II", "SRE"),
+    ("Reliability Engineer, Core Infrastructure", "SRE"),
+    ("Platform Engineer", "Platform Engineering"),
+    ("Staff Platform Engineer", "Platform Engineering"),
+    ("Kubernetes Engineer", "Platform Engineering"),
+    ("Platform Reliability Engineer", "SRE"),  # reliability engineering is SRE work
+    ("Automation Engineer", U),  # too ambiguous (QA? infra? manufacturing?): admin decides
+    ("Cloud Architect", "Cloud Architect"),
+    ("AWS Solutions Architect", "Cloud Architect"),
+    ("Azure Cloud Architect", "Cloud Architect"),
+    ("GCP Architect", "Cloud Architect"),
+    ("Cloud Engineer", "Cloud Engineer"),
+    ("AWS Cloud Engineer", "Cloud Engineer"),
+    ("Azure Administrator", "Cloud Engineer"),
+    ("Cloud Operations Engineer", "Cloud Engineer"),
+    ("Infrastructure Engineer", "Infrastructure Engineer"),
+    ("Senior Infrastructure Engineer (Terraform)", "Infrastructure Engineer"),
+    ("Infrastructure Automation Engineer", "Infrastructure Engineer"),
+    ("Sysadmin", "Sysadmin"),
+    ("Linux Systems Administrator", "Sysadmin"),
+    ("System Administrator", "Sysadmin"),
+    ("Windows Server Administrator", "Sysadmin"),
+]
+
+SECURITY: list[tuple[str, str]] = [
+    ("Security Engineer", "Security"),
+    ("Cloud Security Engineer", "Security"),
+    ("DevSecOps Engineer", "Security"),
+    ("Dev-Sec-Ops Lead Engineer", "Security"),
+    ("Application Security Engineer", "Security"),
+    ("AppSec Engineer", "Security"),
+    ("Product Security Engineer", "Security"),
+    ("Penetration Tester", "Security"),
+    ("Pentester", "Security"),
+    ("Red Team Operator", "Security"),
+    ("Offensive Security Engineer", "Security"),
+    ("Detection Engineer", "Security"),
+    ("Incident Response Analyst", "Security"),
+    ("SOC Analyst - Tier 2", "Security"),
+    ("Security Analyst", "Security"),
+    ("Threat Hunter", "Security"),
+    ("Vulnerability Management Engineer", "Security"),
+    ("Cybersecurity Engineer", "Security"),
+    ("Information Security Analyst", "Security"),
+    ("GRC Engineer", "Security"),
+    ("GRC Automation Specialist", "Security"),
+    ("GRC Analyst", U),  # GRC only counts when the title says engineer or automation
+]
+
+SOFTWARE: list[tuple[str, str]] = [
+    ("Backend Engineer", "Backend Engineer"),
+    ("Back-End Developer", "Backend Engineer"),
+    ("Senior Python Developer", "Backend Engineer"),
+    ("Golang Engineer", "Backend Engineer"),
+    ("Node.js Developer", "Backend Engineer"),
+    ("Java Engineer", "Backend Engineer"),
+    ("Django Developer", "Backend Engineer"),
+    ("C++ Developer", "Backend Engineer"),
+    (".NET Developer", "Backend Engineer"),
+    ("Frontend Engineer", "Frontend Engineer"),
+    ("Front-end Developer (React)", "Frontend Engineer"),
+    ("React Developer", "Frontend Engineer"),
+    ("UI Engineer", "Frontend Engineer"),
+    ("Vue.js Developer", "Frontend Engineer"),
+    ("Full Stack Engineer", "Full-Stack Engineer"),
+    ("Full-Stack Developer (Node/React)", "Full-Stack Engineer"),
+    ("Fullstack Software Engineer", "Full-Stack Engineer"),
+    ("Mobile Developer", "Mobile Engineer"),
+    ("Android Developer", "Mobile Engineer"),
+    ("iOS Engineer", "Mobile Engineer"),
+    ("Flutter Developer", "Mobile Engineer"),
+    ("Software Engineer", "Software Engineer"),
+    ("Senior Software Developer", "Software Engineer"),
+]
+
+DATA_AI: list[tuple[str, str]] = [
+    ("Machine Learning Engineer", "AI/ML Engineer"),
+    ("ML Engineer", "AI/ML Engineer"),
+    ("AI Engineer", "AI/ML Engineer"),
+    ("LLM Engineer", "AI/ML Engineer"),
+    ("MLOps Engineer", "MLOps Engineer"),
+    ("ML Platform Engineer", "MLOps Engineer"),
+    ("Data Engineer", "Data Engineer"),
+    ("Senior Data Engineer (Spark)", "Data Engineer"),
+    ("Analytics Engineer", "Data Engineer"),
+    ("ETL Developer", "Data Engineer"),
+    ("Data Platform Engineer", "Data Engineer"),
+    ("Data Scientist", "Data Scientist"),
+    ("Senior Data Scientist - Pricing", "Data Scientist"),
+    ("Data Analyst", "Data Analyst"),
+    ("Business Intelligence Analyst", "Data Analyst"),
+    ("BI Analyst", "Data Analyst"),
+]
+
+PRODUCT_AND_QA: list[tuple[str, str]] = [
+    ("Product Manager", "Product Manager"),
+    ("Senior Product Manager, Payments", "Product Manager"),
+    ("Technical Product Manager", "Product Manager"),
+    ("Product Owner", "Product Manager"),
+    ("Technical PM", "Product Manager"),
+    ("QA Engineer", "QA Engineer"),
+    ("QA Automation Engineer", "QA Engineer"),
+    ("SDET", "QA Engineer"),
+    ("Software Engineer in Test", "QA Engineer"),
+    ("Test Automation Engineer", "QA Engineer"),
+    ("Quality Assurance Engineer", "QA Engineer"),
+]
+
+# Not in scope or too ambiguous to guess: hidden, listed weekly for an admin to promote
+UNCATEGORISED: list[tuple[str, str]] = [
+    ("", U),
+    ("   ", U),
+    ("Network Engineer", U),
+    ("Systems Engineer", U),
+    ("Solutions Engineer", U),
+    ("Engineering Manager", U),
+    ("Customer Success Engineer", U),
+    ("Technical Writer", U),
+    ("Office Manager", U),
+    ("Truck Driver", U),
+    ("Registered Nurse", U),
+    ("Content Writer", U),
+    ("Mechanical Engineer", U),
+    ("Electrical Engineer", U),
+    ("Account Executive", U),
+    ("Financial Analyst", U),
+    ("Accountant", U),
+    ("Research Scientist", U),
+    ("Graphic Designer", U),
+    ("HR Generalist", U),
+]
+
+ALL: list[tuple[str, str]] = [
+    *REGRESSIONS,
+    *ORACLE_IS_NOT_ALWAYS_FINANCE,
+    *CORE,
+    *SECURITY,
+    *SOFTWARE,
+    *DATA_AI,
+    *PRODUCT_AND_QA,
+    *UNCATEGORISED,
+]

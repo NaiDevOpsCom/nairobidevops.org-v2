@@ -1,0 +1,34 @@
+[project]
+name = "ndc-jobs-backend"
+version = "0.1.0"
+description = "NDC community job board: Django backend"
+requires-python = ">=3.12,<3.13"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["staticfiles", "apps/*/migrations"]  # generated; see check_migrations.py
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "C4", "SIM", "DJ", "RUF"]
+ignore = ["RUF012"]  # mutable Meta and migration attrs are Django convention
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
+# Long regex literals read better on one line than wrapped
+"apps/ingest/classify.py" = ["E501"]
+"apps/ingest/eligibility.py" = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["mypy_django_plugin.main"]
+exclude = ["staticfiles/"]
+
+[tool.django-stubs]
+django_settings_module = "config.settings.local"
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings.local"
+pythonpath = ["."]
+testpaths = ["tests"]
