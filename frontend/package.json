@@ -25,6 +25,7 @@
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:coverage": "vitest run --coverage",
+    "verify": "npm run check && npm run test:coverage && npm run build",
     "test:ui": "vitest --ui",
     "sitemap:generate": "tsx scripts/generate-sitemap.ts",
     "sitemap:validate": "tsx scripts/validate-sitemap.ts",

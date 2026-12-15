@@ -117,6 +117,100 @@ describe("fetchJobs", () => {
     stubFetch({ ok: true, status: 200, json: async () => ({ error: "boom" }) });
     await expect(fetchJobs("page=1")).rejects.toThrow(/missing the jobs array/);
   });
+
+  it("issues a plain GET with no body and does not send credentials", async () => {
+    stubFetch({ ok: true, status: 200, json: async () => envelope });
+
+    await fetchJobs("page=1");
+
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.method).toBeUndefined();
+    expect(init.body).toBeUndefined();
+    expect(init.credentials).toBeUndefined();
+    expect(Object.keys(init).sort()).toEqual(["headers", "signal"]);
+  });
+
+  it("passes the abort signal straight through", async () => {
+    stubFetch({ ok: true, status: 200, json: async () => envelope });
+    const controller = new AbortController();
+
+    await fetchJobs("page=1", controller.signal);
+
+    expect((fetchMock.mock.calls[0][1] as RequestInit).signal).toBe(controller.signal);
+  });
+
+  it.each([400, 401, 403, 404, 429, 500, 502, 503])(
+    "surfaces HTTP %i as an ApiError without parsing the body",
+    async (status) => {
+      const json = vi.fn();
+      stubFetch({ ok: false, status, json });
+
+      const error = (await fetchJobs("page=1").catch((e: unknown) => e)) as ApiError;
+
+      expect(error).toBeInstanceOf(ApiError);
+      expect(error.name).toBe("ApiError");
+      expect(error.status).toBe(status);
+      expect(error.message).toContain(String(status));
+      // A non-2xx body is never read, so an HTML error page cannot break parsing.
+      expect(json).not.toHaveBeenCalled();
+    }
+  );
+
+  it("propagates a non-JSON response body as a parse failure", async () => {
+    stubFetch({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new SyntaxError("Unexpected token '<'");
+      },
+    });
+
+    await expect(fetchJobs("page=1")).rejects.toBeInstanceOf(SyntaxError);
+  });
+
+  it("rejects an envelope that is missing pagination fields", async () => {
+    stubFetch({ ok: true, status: 200, json: async () => ({ jobs: [] }) });
+    await expect(fetchJobs("page=1")).rejects.toThrow(/missing pagination fields/);
+  });
+});
+
+describe("API base configuration", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  // `API_BASE` is captured at module load, so the only honest way to prove the
+  // env var is honoured is to re-import the module in a fresh registry.
+  it("builds the URL from VITE_API_URL, stripping trailing slashes", async () => {
+    vi.stubEnv("VITE_API_URL", "https://nairobidevops.org/job/api//");
+    vi.resetModules();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue({ ok: true, status: 200, json: async () => envelope });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const fresh = await import("@/lib/jobsApi");
+    await fresh.fetchJobs("page=1&per_page=20");
+
+    expect(fresh.API_BASE).toBe("https://nairobidevops.org/job/api");
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "https://nairobidevops.org/job/api/jobs?page=1&per_page=20"
+    );
+    // The regression that started this review: a duplicated path prefix.
+    expect(fetchMock.mock.calls[0][0]).not.toContain("/job/api/job/api");
+    expect(fetchMock.mock.calls[0][0]).not.toContain("//jobs");
+  });
+
+  it("falls back to the same-origin root when the env var is blank", async () => {
+    vi.stubEnv("VITE_API_URL", "   ");
+    vi.resetModules();
+
+    const fresh = await import("@/lib/jobsApi");
+
+    expect(fresh.API_BASE).toBe("/job/api");
+  });
 });
 
 describe("parseJobsResponse", () => {
@@ -136,6 +230,91 @@ describe("parseJobsResponse", () => {
     expect(() => parseJobsResponse({ error: "boom" })).toThrow();
     expect(() => parseJobsResponse({ jobs: [] })).toThrow();
     expect(() => parseJobsResponse(null)).toThrow();
+  });
+
+  it("falls back to the safest label for unknown enum values", () => {
+    const parsed = parseJobsResponse({
+      ...envelope,
+      jobs: [
+        {
+          ...job,
+          track: "not-a-track",
+          eligibility: "everyone",
+          location_type: "moon",
+          salary_period: "weekly",
+        },
+      ],
+    });
+
+    expect(parsed.jobs[0].track).toBe("core");
+    expect(parsed.jobs[0].eligibility).toBe("unclear");
+    expect(parsed.jobs[0].location_type).toBeNull();
+    expect(parsed.jobs[0].salary_period).toBeNull();
+  });
+
+  it("only accepts true for boolean fields and finite numbers for money", () => {
+    const parsed = parseJobsResponse({
+      ...envelope,
+      jobs: [
+        {
+          ...job,
+          is_affiliate: "yes",
+          verified: 1,
+          is_featured: null,
+          salary_min: "1000",
+          salary_max: Number.POSITIVE_INFINITY,
+          days_remaining: Number.NaN,
+        },
+      ],
+    });
+
+    expect(parsed.jobs[0]).toMatchObject({
+      is_affiliate: false,
+      verified: false,
+      is_featured: false,
+      salary_min: null,
+      salary_max: null,
+      days_remaining: null,
+    });
+  });
+
+  it("keeps only string tags and never crashes on junk", () => {
+    const parsed = parseJobsResponse({
+      ...envelope,
+      jobs: [{ ...job, tags: ["kubernetes", 42, null, { a: 1 }, "aws"] }],
+    });
+    expect(parsed.jobs[0].tags).toEqual(["kubernetes", "aws"]);
+  });
+
+  it("drops source entries that cannot be named and defaults facets to an object", () => {
+    const parsed = parseJobsResponse({
+      ...envelope,
+      facets: "nope",
+      source_status: [
+        { slug: "r", name: "Remotive", status: "ok", last_success_at: null },
+        { slug: "x", status: "down" },
+        { name: "Broken" },
+        null,
+      ],
+    });
+
+    expect(parsed.facets).toEqual({});
+    expect(parsed.source_status).toEqual([
+      { slug: "r", name: "Remotive", status: "ok", last_success_at: null },
+    ]);
+  });
+
+  it("derives page/per_page/stats defaults from what the payload provides", () => {
+    const parsed = parseJobsResponse({
+      ...envelope,
+      page: undefined,
+      per_page: undefined,
+      stats: {},
+    });
+
+    expect(parsed.page).toBe(1);
+    expect(parsed.per_page).toBe(1);
+    expect(parsed.stats).toEqual({ open_count: 1, closing_this_week: 0, last_synced_at: null });
   });
 });
 

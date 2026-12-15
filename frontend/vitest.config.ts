@@ -43,12 +43,30 @@ export default defineConfig({
         "src/App.tsx", // Main app component (optional)
       ],
 
-      // Coverage thresholds (set to 0 initially, increase gradually)
+      // Coverage thresholds.
+      //
+      // The bare numbers at the top apply to the whole client. They are a
+      // regression floor, not a quality target: the marketing pages, the
+      // shadcn/ui primitives and the static `data/` modules predate this
+      // suite and have no tests, so the client-wide average stays low on
+      // purpose. Lowering these is a review failure.
+      //
+      // The glob keys below pin the feature that is actually tested here —
+      // the jobs board and its API layer — so a regression there fails CI
+      // even though the client average would barely move. Raise a number
+      // when the real figure rises well above it; never lower it to make a
+      // build pass.
       thresholds: {
-        statements: 0,
-        branches: 0,
-        functions: 0,
-        lines: 0,
+        statements: 13,
+        branches: 20,
+        functions: 12,
+        lines: 12,
+
+        "src/lib/jobsApi.ts": { statements: 94, branches: 85, functions: 96, lines: 94 },
+        "src/lib/jobFilters.ts": { statements: 95, branches: 95, functions: 95, lines: 95 },
+        "src/hooks/useJobs.ts": { statements: 85, branches: 80, functions: 80, lines: 90 },
+        "src/components/jobs/**": { statements: 96, branches: 93, functions: 96, lines: 96 },
+        "src/pages/jobs.tsx": { statements: 96, branches: 95, functions: 96, lines: 96 },
       },
     },
   },

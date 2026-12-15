@@ -48,9 +48,20 @@ jobs:
 
       # `npm run check` covers lint, types and formatting but not unit tests.
       # Vitest runs against frontend/vitest.config.ts (root: ./client).
-      - name: Run frontend tests
+      #
+      # The coverage run is the gate: it executes the same suite AND enforces
+      # the floors in vitest.config.ts (a client-wide regression floor plus
+      # stricter per-glob floors for the jobs board and its API layer), so a
+      # coverage regression fails CI instead of only showing up in a report.
+      - name: Run frontend tests with coverage
         working-directory: frontend
-        run: npm test
+        run: npm run test:coverage
+
+      # A production build is the only step that proves the bundle still
+      # compiles and still picks up the committed .env.production values.
+      - name: Build production bundle
+        working-directory: frontend
+        run: npm run build:ci
 
   backend:
     name: Backend checks

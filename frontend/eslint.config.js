@@ -68,6 +68,11 @@ export default [
     },
     rules: {
       ...tsPlugin.configs.recommended.rules,
+      // TypeScript already reports undefined identifiers (and does it with
+      // type information), so core `no-undef` only adds false positives on
+      // type-only globals such as `RequestInit` or `ParentNode`. This is the
+      // typescript-eslint recommendation; `npm run typecheck` still runs.
+      "no-undef": "off",
     },
   },
 
