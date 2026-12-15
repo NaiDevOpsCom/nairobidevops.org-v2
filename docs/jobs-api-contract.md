@@ -17,7 +17,7 @@ Base path: `/job/api`. Same origin everywhere (Vite proxy locally, Apache on the
 
 A site-root value (e.g. `https://nairobidevops.org/job`) resolves to `/job/jobs` and 404s. That
 regression is covered by `resolveApiBase` and `fetchJobs` tests in
-`frontend/client/src/lib/jobsApi.test.ts`.
+`frontend/client/src/test/jobs/lib/jobsApi.test.ts`.
 
 ## `GET /job/api/jobs`
 

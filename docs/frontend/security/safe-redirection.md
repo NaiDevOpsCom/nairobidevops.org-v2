@@ -126,7 +126,7 @@ client/src/utils/safeNavigate.ts
 ### Unit Tests
 
 ```text
-client/src/utils/__tests__/safeNavigate.test.ts
+client/src/test/utils/safeNavigate.test.ts
 ```
 
 ### Naming Conventions
@@ -261,7 +261,7 @@ Review checklist:
 | File                                                                                                                                            | Purpose       |
 | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
 | [`frontend/client/src/utils/safeNavigate.ts`](../../../frontend/client/src/utils/safeNavigate.ts)                                               | Core utility  |
-| [`frontend/client/src/utils/__tests__/safeNavigate.test.ts`](../../../frontend/client/src/utils/__tests__/safeNavigate.test.ts)                 | Unit tests    |
+| [`frontend/client/src/test/utils/safeNavigate.test.ts`](../../../frontend/client/src/test/utils/safeNavigate.test.ts)                 | Unit tests    |
 | [`frontend/client/src/components/landing/herosection/HeroSlide.tsx`](../../../frontend/client/src/components/landing/herosection/HeroSlide.tsx) | Example usage |
 
 ---

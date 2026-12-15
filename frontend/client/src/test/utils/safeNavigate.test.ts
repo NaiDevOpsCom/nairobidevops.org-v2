@@ -17,7 +17,7 @@ import {
   getSafeRoute,
   validateExternalUrl,
   isExternalUrl,
-} from "../safeNavigate";
+} from "@/utils/safeNavigate";
 
 describe("safeNavigate", () => {
   describe("validateInternalRoute", () => {

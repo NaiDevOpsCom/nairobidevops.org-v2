@@ -90,14 +90,14 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: frontend/node_modules/.vitest
-          key: vitest-${{ runner.os }}-${{ env.NODE_VERSION }}-${{ hashFiles('frontend/package-lock.json', 'frontend/client/src/utils/__tests__/hardenedBuildCheck.test.ts') }}
+          key: vitest-${{ runner.os }}-${{ env.NODE_VERSION }}-${{ hashFiles('frontend/package-lock.json', 'frontend/client/src/test/utils/hardenedBuildCheck.test.ts') }}
           restore-keys: |
             vitest-${{ runner.os }}-${{ env.NODE_VERSION }}-
 
       - name: Hardened Build Unit Test (CI enforcement)
         env:
           CI_ENFORCE_HARDENING: "true"
-        run: ./node_modules/.bin/vitest run src/utils/__tests__/hardenedBuildCheck.test.ts
+        run: ./node_modules/.bin/vitest run src/test/utils/hardenedBuildCheck.test.ts
 
       - name: Verify No Source Maps
         run: |

@@ -1,4 +1,4 @@
-# NDC Jobs backend (Django)
+# NDC Jobs Backend (Django)
 
 Task Plan v3.1 steps **L1 to L6**: settings, mount parity, models and migrations, the role
 classifier and the eligibility rules. Collectors, pipeline, the real API and pages are not here
