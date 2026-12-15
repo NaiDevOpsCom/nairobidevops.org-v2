@@ -39,6 +39,7 @@ This platform empowers developers, automation experts, and tech enthusiasts to l
 - **Routing**: Wouter
 - **Data Fetching**: TanStack React Query
 - **Animation**: Motion (Framer Motion)
+- **Appearance**: Single light appearance; the frontend does not follow the device color preference.
 
 Key directories:
 

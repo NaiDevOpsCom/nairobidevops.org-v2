@@ -4,9 +4,9 @@ import { Button } from "@/components/ui/button";
 
 export default function AfricaDevOpsSummitSection() {
   return (
-    <section className="py-16 lg:py-24 bg-ndc-darkblue text-white relative overflow-hidden dark:bg-accent">
+    <section className="py-16 lg:py-24 bg-ndc-darkblue text-white relative overflow-hidden ">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10 flex flex-col items-center">
-        <div className="w-full max-w-5xl bg-primary-light-blue backdrop-blur-sm rounded-3xl p-8 md:p-12 lg:p-16 text-center border border-white/10 shadow-2xl dark:bg-white/60">
+        <div className="w-full max-w-5xl bg-primary-light-blue backdrop-blur-sm rounded-3xl p-8 md:p-12 lg:p-16 text-center border border-white/10 shadow-2xl ">
           <div className="mb-6 flex justify-center">
             <img
               src="https://res.cloudinary.com/nairobidevops/image/upload/v1756885757/ads-logos-colors_l8bvoh.svg"
@@ -45,7 +45,7 @@ export default function AfricaDevOpsSummitSection() {
               asChild
               size="lg"
               variant="outline"
-              className="bg-transparent border-2 border-gray-400 text-gray-900 hover:bg-white hover:text-primary hover:border-primary px-8 py-6 text-lg font-semibold transition-all duration-300 w-full sm:w-auto dark:border-gray-600 dark:text-gray-900"
+              className="bg-transparent border-2 border-gray-400 text-gray-900 hover:bg-white hover:text-primary hover:border-primary px-8 py-6 text-lg font-semibold transition-all duration-300 w-full sm:w-auto "
             >
               <Link href="/community#empowering-community">Join Nairobi DevOps at ADS</Link>
             </Button>

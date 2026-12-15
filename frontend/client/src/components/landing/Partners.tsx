@@ -9,14 +9,14 @@ import { Button } from "@/components/ui/button";
 export default function Partners() {
   const [, setLocation] = useLocation();
   return (
-    <section className="py-16 md:py-24 bg-accent dark:bg-muted-foreground transition-colors duration-300">
+    <section className="py-16 md:py-24 bg-accent transition-colors duration-300">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Title */}
         <div className="text-center mb-10">
           <h2 className="text-3xl md:text-4xl font-bold text-foreground mb-2">
             Our Partners & Supporters
           </h2>
-          <p className="text-muted-foreground dark:text-white">
+          <p className="text-muted-foreground ">
             Collaborating to Grow Kenya&apos;s DevOps and Tech Talent
           </p>
         </div>

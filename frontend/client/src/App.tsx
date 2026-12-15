@@ -9,7 +9,6 @@ import { queryClient } from "./lib/queryClient";
 
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { ThemeProvider } from "@/contexts/ThemeContext";
 import CodeOfConduct from "@/legal/code_of_conduct";
 import PrivacyPolicy from "@/legal/privacy_policy";
 import TermsAndConditions from "@/legal/terms_and_conditions";
@@ -76,12 +75,10 @@ function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <HelmetProvider>
-        <ThemeProvider>
-          <TooltipProvider>
-            <Toaster />
-            <Router />
-          </TooltipProvider>
-        </ThemeProvider>
+        <TooltipProvider>
+          <Toaster />
+          <Router />
+        </TooltipProvider>
       </HelmetProvider>
     </QueryClientProvider>
   );

@@ -43,7 +43,7 @@ export default function FAQSection() {
   const activeCategory = faqDataByCategory[activeCategoryIndex];
 
   return (
-    <section id="faq" className="py-20 bg-primary-light-blue text-faq-text dark:bg-accent">
+    <section id="faq" className="py-20 bg-primary-light-blue text-faq-text ">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="text-center mb-16">
           <h2 className="text-4xl md:text-5xl font-bold mb-6 text-faq-text">
@@ -82,7 +82,7 @@ export default function FAQSection() {
                 return (
                   <div
                     key={id}
-                    className="rounded-lg shadow-sm border overflow-hidden bg-white border-faq-text dark:text-background"
+                    className="rounded-lg shadow-sm border overflow-hidden bg-white border-faq-text "
                     style={{ opacity: 0.9 }}
                   >
                     <button

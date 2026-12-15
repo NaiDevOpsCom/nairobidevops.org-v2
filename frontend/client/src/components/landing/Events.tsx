@@ -11,15 +11,10 @@ export default function Events() {
   const [, navigate] = useLocation();
   const randomRecorded = React.useMemo(() => getRandomItems(recordedSessions, 4), []);
   return (
-    <section
-      id="events"
-      className="py-20 bg-slate-50 dark:bg-ndc-darkblue transition-colors duration-300"
-    >
+    <section id="events" className="py-20 bg-slate-50 transition-colors duration-300">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="text-center mb-16">
-          <h2 className="text-3xl md:text-4xl font-bold text-gray-900 dark:text-white mb-4">
-            Events & Meetups
-          </h2>
+          <h2 className="text-3xl md:text-4xl font-bold text-gray-900 mb-4">Events & Meetups</h2>
           <p className="text-lg text-muted-foreground max-w-3xl mx-auto">
             Join us for hands-on sessions, tech talks, and community meetups designed to sharpen
             your skills and elevate your DevOps journey.

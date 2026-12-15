@@ -81,7 +81,7 @@ export default function Jobs() {
       {/* ── Hero ─────────────────────────────────────────────────────────── */}
       <section
         aria-labelledby="jobs-page-title"
-        className="bg-accent/30 dark:bg-accent/10 border-b border-border py-14"
+        className="bg-accent/30 border-b border-border py-14"
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-6">
           <p className="text-xs font-mono tracking-widest text-muted-foreground uppercase">
@@ -402,7 +402,7 @@ export default function Jobs() {
               <div className="flex flex-wrap gap-3 justify-center lg:justify-start pt-2">
                 <Button
                   asChild
-                  className="flex items-center text-lg px-8 py-4 hover:bg-white hover:text-primary dark:hover:text-blue-800 transition-colors duration-200 overflow-hidden"
+                  className="flex items-center text-lg px-8 py-4 hover:bg-white hover:text-primary transition-colors duration-200 overflow-hidden"
                 >
                   <a href="mailto:info@nairobidevops.org?subject=Job%20posting">Post a Job →</a>
                 </Button>

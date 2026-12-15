@@ -19,7 +19,7 @@ export default function Footer() {
 
   return (
     <>
-      <footer className="bg-primary-light-blue dark:bg-ndc-darkblue/[.59] text-foreground pt-10 pb-4 px-2 md:px-0 border-t border-gray-300 transition-colors duration-300">
+      <footer className="bg-primary-light-blue text-foreground pt-10 pb-4 px-2 md:px-0 border-t border-gray-300 transition-colors duration-300">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid md:grid-cols-4 gap-8 mb-8">
             {/* Logo & Affiliates */}
@@ -28,7 +28,7 @@ export default function Footer() {
                 <img src={NDC_LOGO_URL} alt="DevOps Logo" className="h-16 w-auto object-contain" />
               </div>
               <div className="font-bold mb-1 mt-4 text-base">Our Affiliates</div>
-              <div className="text-sm mb-2 text-gray-700 dark:text-gray-300">
+              <div className="text-sm mb-2 text-gray-700 ">
                 In collaboration with{" "}
                 <a
                   href="https://africadevops.org"
@@ -135,7 +135,7 @@ export default function Footer() {
             <div id="newsletter" className="md:col-span-1">
               {/* Gradient border wrapper */}
               <div className="relative p-[2px] rounded-xl bg-gradient-to-br from-blue-500 to-blue-700 transition-all duration-300 hover:shadow-lg">
-                <div className="bg-white hover:bg-primary-light-blue dark:bg-gray-900 dark:hover:bg-gray-800 rounded-xl p-5 transition-colors duration-300">
+                <div className="bg-white hover:bg-primary-light-blue rounded-xl p-5 transition-colors duration-300">
                   {/* Header */}
                   <div className="flex items-start gap-3 mb-3">
                     <div className="flex-shrink-0 w-8 h-8 bg-gradient-to-br from-blue-500 to-blue-600 rounded-lg flex items-center justify-center">
@@ -149,16 +149,11 @@ export default function Footer() {
                   </div>
 
                   {/* Social proof */}
-                  <p className="text-sm text-gray-600 dark:text-gray-300 mb-1">
+                  <p className="text-sm text-gray-600 mb-1">
                     Top rated Community Newsletter with{" "}
-                    <span className="font-semibold text-gray-800 dark:text-white">
-                      thousands of
-                    </span>{" "}
-                    members
+                    <span className="font-semibold text-gray-800 ">thousands of</span> members
                   </p>
-                  <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
-                    Get curated insights and career tips
-                  </p>
+                  <p className="text-sm text-gray-500 mb-4">Get curated insights and career tips</p>
 
                   {/* Brand & CTA */}
                   <div className="text-center">
@@ -214,7 +209,7 @@ export default function Footer() {
               type="button"
               aria-label={isDonationCardOpen ? "Close donation card" : "Open donation card"}
               aria-controls={DONATION_DIALOG_ID}
-              className="flex items-center justify-center w-14 h-14 rounded-full bg-white dark:bg-gray-800 text-primary shadow-xl border-2 border-primary hover:border-primary hover:shadow-2xl transition-all duration-300 hover:scale-110 active:scale-95 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2"
+              className="flex items-center justify-center w-14 h-14 rounded-full bg-white text-primary shadow-xl border-2 border-primary hover:border-primary hover:shadow-2xl transition-all duration-300 hover:scale-110 active:scale-95 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2"
             >
               <Wallet className="h-6 w-6" />
             </button>
@@ -228,7 +223,7 @@ export default function Footer() {
             */}
             <Dialog.Content
               id={DONATION_DIALOG_ID}
-              className={`absolute bottom-24 right-6 w-80 sm:w-96 bg-white dark:bg-gray-900 rounded-2xl shadow-2xl border border-gray-100 dark:border-gray-700 transition-all duration-300 origin-bottom-right z-50 ${
+              className={`absolute bottom-24 right-6 w-80 sm:w-96 bg-white rounded-2xl shadow-2xl border border-gray-100 transition-all duration-300 origin-bottom-right z-50 ${
                 isDonationCardOpen
                   ? "opacity-100 scale-100 translate-y-0"
                   : "opacity-0 scale-95 translate-y-4 pointer-events-none"
@@ -253,13 +248,13 @@ export default function Footer() {
               {/* Card content */}
               <div className="p-6">
                 <h3 className="text-xl font-bold text-primary mb-3">Support a DevOps Enthusiast</h3>
-                <p className="text-gray-600 dark:text-gray-300 text-sm leading-relaxed mb-4">
+                <p className="text-gray-600 text-sm leading-relaxed mb-4">
                   Did you know that by donating{" "}
-                  <span className="font-semibold text-gray-800 dark:text-white">$20</span> (~KES
-                  2,600), you&apos;re helping one aspiring DevOps engineer take a step closer to
-                  accessing learning resources?
+                  <span className="font-semibold text-gray-800 ">$20</span> (~KES 2,600),
+                  you&apos;re helping one aspiring DevOps engineer take a step closer to accessing
+                  learning resources?
                 </p>
-                <p className="text-gray-500 dark:text-gray-400 text-xs mb-5">
+                <p className="text-gray-500 text-xs mb-5">
                   Your contribution supports workshops, mentorship programs, and community-driven
                   learning initiatives.
                 </p>

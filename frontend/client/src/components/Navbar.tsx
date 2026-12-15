@@ -1,4 +1,4 @@
-import { Menu, X, Sun, Moon, Handshake } from "lucide-react";
+import { Menu, X, Handshake } from "lucide-react";
 import { useState, useEffect } from "react";
 import { Link, useLocation } from "wouter";
 
@@ -11,11 +11,9 @@ import {
   SheetTitle,
   SheetDescription,
 } from "@/components/ui/sheet";
-import { useTheme } from "@/contexts/ThemeContext";
 import { NDC_LOGO_URL } from "@/lib/constants";
 
 export default function Navbar() {
-  const { theme, toggleTheme } = useTheme();
   const [isOpen, setIsOpen] = useState(false);
   const [location, setLocation] = useLocation();
   const [currentLocation, setCurrentLocation] = useState(location);
@@ -116,7 +114,7 @@ export default function Navbar() {
   };
 
   return (
-    <header className="bg-background/80 border-b text-black dark:text-foreground border-border sticky top-0 z-50 transition-colors duration-300">
+    <header className="bg-background/80 border-b text-black border-border sticky top-0 z-50 transition-colors duration-300">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex justify-between items-center h-20">
           <div className="flex items-center">
@@ -136,7 +134,7 @@ export default function Navbar() {
               <button
                 key={link.href}
                 onClick={() => handleNavClick(link.href)}
-                className={`${isActive(link.href) ? "text-primary" : "text-black dark:text-foreground"} hover:text-primary focus:text-primary transition-colors`}
+                className={`${isActive(link.href) ? "text-primary" : "text-black "} hover:text-primary focus:text-primary transition-colors`}
               >
                 {link.label}
               </button>
@@ -153,16 +151,6 @@ export default function Navbar() {
             >
               <Handshake className="mr-2 h-5 w-5" />
               Partner With Us
-            </Button>
-
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={toggleTheme}
-              aria-label={theme === "light" ? "Switch to dark mode" : "Switch to light mode"}
-              className="text-muted-foreground hover:text-foreground"
-            >
-              {theme === "light" ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
             </Button>
 
             <Sheet open={isOpen} onOpenChange={setIsOpen}>
@@ -197,7 +185,7 @@ export default function Navbar() {
                     <button
                       key={link.href}
                       onClick={() => handleNavClick(link.href)}
-                      className={`${isActive(link.href) ? "text-primary" : "text-black dark:text-foreground"} text-left hover:text-primary focus:text-primary transition-colors py-2`}
+                      className={`${isActive(link.href) ? "text-primary" : "text-black "} text-left hover:text-primary focus:text-primary transition-colors py-2`}
                     >
                       {link.label}
                     </button>

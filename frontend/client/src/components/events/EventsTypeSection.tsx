@@ -50,12 +50,10 @@ const eventTypes: EventType[] = [
 
 export default function EventsTypeSection() {
   return (
-    <section className="py-16 lg:py-24 bg-blue-50/50 dark:bg-accent">
+    <section className="py-16 lg:py-24 bg-blue-50/50 ">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="text-center mb-12">
-          <h2 className="text-3xl md:text-4xl font-bold dark:text-white mb-4">
-            Types of DevOps Events
-          </h2>
+          <h2 className="text-3xl md:text-4xl font-bold mb-4">Types of DevOps Events</h2>
           <p className="text-lg text-muted-foreground max-w-3xl mx-auto">
             Our community thrives across diverse formats. Whether you prefer face-to-face
             collaboration or virtual learning, there&apos;s a space for you.
@@ -66,16 +64,16 @@ export default function EventsTypeSection() {
           {eventTypes.map((event) => (
             <Card
               key={event.title}
-              className="w-full md:w-[350px] lg:w-[30%] flex flex-col items-center text-center p-6 border-2 border-blue-200 dark:border-blue-900 bg-accent dark:bg-card hover:shadow-lg transition-shadow duration-300"
+              className="w-full md:w-[350px] lg:w-[30%] flex flex-col items-center text-center p-6 border-2 border-blue-200 bg-accent hover:shadow-lg transition-shadow duration-300"
             >
               <CardHeader className="flex flex-col items-center pb-2">
-                <div className="mb-4 text-primary dark:text-primary">
+                <div className="mb-4 text-primary ">
                   <event.icon className="h-10 w-10 md:h-12 md:w-12" aria-hidden="true" />
                 </div>
                 <CardTitle className="text-xl md:text-2xl font-bold">{event.title}</CardTitle>
               </CardHeader>
               <CardContent>
-                <CardDescription className="text-base text-gray-600 dark:text-gray-300">
+                <CardDescription className="text-base text-gray-600 ">
                   {event.description}
                 </CardDescription>
               </CardContent>

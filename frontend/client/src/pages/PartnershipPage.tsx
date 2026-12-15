@@ -79,12 +79,12 @@ function HeroSection() {
 // Partners Grid Section
 function PartnersGridSection() {
   return (
-    <section className="py-16 md:py-24 bg-accent dark:bg-muted-foreground">
+    <section className="py-16 md:py-24 bg-accent ">
       <div className="container mx-auto px-4">
         <div className="text-center mb-12 md:mb-16">
           <h2 className="text-3xl md:text-4xl font-bold mb-4 text-balance">Our Partners</h2>
           <div className="w-20 h-1 bg-primary mx-auto rounded-full"></div>
-          <p className="text-lg text-foreground/80 dark:text-foreground max-w-3xl mx-auto text-pretty">
+          <p className="text-lg text-foreground/80 max-w-3xl mx-auto text-pretty">
             {/* text-md md:text-lg text-white/80 max-w-3xl mx-auto mb-8 leading-relaxed */}
             Trusted organizations collaborating with us to grow Kenya’s DevOps ecosystem through
             education, innovation, and opportunity.
@@ -150,15 +150,13 @@ function PartnershipModelsSection() {
   ];
 
   return (
-    <section className="py-16 md:py-20 dark:bg-background">
+    <section className="py-16 md:py-20 ">
       <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-7xl">
         <div className="text-center mb-12">
           <h2 className="text-3xl md:text-4xl font-bold text-primary mb-4">Partnership Models</h2>
-          <h3 className="text-2xl font-bold max-w-2xl mx-auto dark:text-white mb-4">
-            Choose Your Path to Impact
-          </h3>
+          <h3 className="text-2xl font-bold max-w-2xl mx-auto mb-4">Choose Your Path to Impact</h3>
           <div className="w-20 h-1 bg-primary mx-auto mt-4 rounded-full"></div>
-          <p className="text-md md:text-lg max-w-3xl mx-auto mb-8 leading-relaxed dark:text-white">
+          <p className="text-md md:text-lg max-w-3xl mx-auto mb-8 leading-relaxed ">
             Whether you&apos;re a grassroots initiative, a global tech company, or an academic
             institution, Nairobi DevOps Community offers flexible partnership models designed to
             amplify your mission while driving real change in Kenya’s tech ecosystem.
@@ -216,14 +214,12 @@ function ImpactStatsSection() {
   };
 
   return (
-    <section className="py-16 md:py-20 bg-ndc-darkblue dark:bg-background">
+    <section className="py-16 md:py-20 bg-ndc-darkblue ">
       <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-7xl">
         <div className="text-center mb-12">
-          <h2 className="text-3xl md:text-4xl font-bold text-white dark:text-foreground mb-4">
-            Donate & Empower
-          </h2>
+          <h2 className="text-3xl md:text-4xl font-bold text-white mb-4">Donate & Empower</h2>
           <div className="w-20 h-1 bg-primary mx-auto rounded-full"></div>
-          <p className="text-lg text-gray-200 dark:text-muted-foreground max-w-2xl mx-auto">
+          <p className="text-lg text-gray-200 max-w-2xl mx-auto">
             Our partnerships create meaningful impact across Kenya&apos;s tech ecosystem.{" "}
             <strong>
               Your support helps us build inclusive digital tools, mentor emerging talent, and
@@ -240,17 +236,15 @@ function ImpactStatsSection() {
             return (
               <Card
                 key={stat.id}
-                className="text-center bg-white/10 dark:bg-card/50 backdrop-blur border-white/20 dark:border-border w-full"
+                className="text-center bg-white/10 backdrop-blur border-white/20 w-full"
               >
                 <CardContent className="pt-8 pb-6">
                   <Icon className="h-10 w-10 text-primary mx-auto mb-4" />
                   <StatisticCounter
-                    className="text-2xl md:text-4xl font-bold text-white dark:text-foreground mb-2"
+                    className="text-2xl md:text-4xl font-bold text-white mb-2"
                     endValue={stat.number}
                   />
-                  <p className="text-gray-200 dark:text-muted-foreground font-medium">
-                    {stat.label}
-                  </p>
+                  <p className="text-gray-200 font-medium">{stat.label}</p>
                 </CardContent>
               </Card>
             );
@@ -273,14 +267,14 @@ function SuccessStoriesSection() {
   const stories = testimonialsData.successStories;
 
   return (
-    <section className="py-16 md:py-20 bg-background dark:bg-ndc-darkblue">
+    <section className="py-16 md:py-20 bg-background ">
       <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-7xl">
         <div className="text-center mb-12">
           <h2 className="text-3xl md:text-4xl font-bold text-foreground mb-4">
             Success Stories That Inspire Collaboration
           </h2>
           <div className="w-20 h-1 bg-primary mx-auto rounded-full mt-2"></div>
-          <p className="text-lg dark:text-muted-foreground max-w-2xl mx-auto">
+          <p className="text-lg max-w-2xl mx-auto">
             Real stories from real partners and volunteers driving change across Kenya. These
             moments reflect the heart of Nairobi DevOps: practical tech, community empowerment, and
             shared growth.
@@ -325,12 +319,12 @@ function TestimonialsSection() {
   const testimonials = testimonialsData.partners;
 
   return (
-    <section className="py-16 md:py-20 bg-primary-light-blue dark:bg-background">
+    <section className="py-16 md:py-20 bg-primary-light-blue ">
       <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-7xl">
         <div className="text-center mb-12">
-          <h2 className="text-3xl md:text-4xl font-bold dark:mb-4">What Our Partners Say</h2>
+          <h2 className="text-3xl md:text-4xl font-bold ">What Our Partners Say</h2>
           <div className=" mt-2 mb-2 w-20 h-1 bg-primary mx-auto rounded-full"></div>
-          <p className="dark:text-muted-foreground max-w-2xl mx-auto">
+          <p className="max-w-2xl mx-auto">
             Our partners help us turn ideas into impact. Through mentorship, funding, and
             collaboration, they’ve empowered local tech talent and supported inclusive solutions
             that serve real community needs. Here’s what they have to say.

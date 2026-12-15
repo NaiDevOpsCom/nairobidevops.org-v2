@@ -175,16 +175,16 @@ export default function LumaEventsList() {
       <div className="flex flex-col items-center justify-center py-16 px-4">
         {/* Calendar Icon with "0" Badge */}
         <div className="relative mb-6">
-          <div className="bg-gray-100 dark:bg-gray-800 rounded-2xl p-8 shadow-sm">
-            <CalendarX className="h-16 w-16 text-gray-300 dark:text-gray-600" />
+          <div className="bg-gray-100 rounded-2xl p-8 shadow-sm">
+            <CalendarX className="h-16 w-16 text-gray-300 " />
           </div>
-          <div className="absolute -top-2 -right-2 bg-white dark:bg-gray-900 rounded-full w-12 h-12 flex items-center justify-center shadow-md border-2 border-gray-200 dark:border-gray-700">
-            <span className="text-2xl font-bold text-gray-400 dark:text-gray-500">0</span>
+          <div className="absolute -top-2 -right-2 bg-white rounded-full w-12 h-12 flex items-center justify-center shadow-md border-2 border-gray-200 ">
+            <span className="text-2xl font-bold text-gray-400 ">0</span>
           </div>
         </div>
 
         {/* Headline */}
-        <h3 className="text-2xl md:text-3xl font-bold text-gray-800 dark:text-gray-100 mb-3">
+        <h3 className="text-2xl md:text-3xl font-bold text-gray-800 mb-3">
           No Upcoming Events Scheduled
         </h3>
 

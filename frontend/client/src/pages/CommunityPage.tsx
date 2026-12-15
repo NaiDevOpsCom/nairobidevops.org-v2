@@ -105,7 +105,7 @@ const OfferItem: React.FC<OfferItemProps> = ({ title, iconBg = "bg-white", varia
       >
         {IconEl}
       </span>
-      <span className="text-lg font-medium text-slate-800 dark:text-white">{title}</span>
+      <span className="text-lg font-medium text-slate-800 ">{title}</span>
     </li>
   );
 };
@@ -163,12 +163,10 @@ function HeroGallery() {
 
 // --- What Defines Us Section Component ---
 const WhatDefinesUsSection: React.FC = () => (
-  <section className="py-16 md:py-20 lg:py-24 bg-primary-light-blue dark:bg-neutral-900">
+  <section className="py-16 md:py-20 lg:py-24 bg-primary-light-blue ">
     <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-7xl">
       <div className="text-center max-w-3xl mx-auto mb-12 lg:mb-16">
-        <h2 className="text-3xl md:text-4xl font-bold text-black mb-4 dark:text-white">
-          What Defines Us
-        </h2>
+        <h2 className="text-3xl md:text-4xl font-bold text-black mb-4 ">What Defines Us</h2>
         <div className="w-20 h-1 bg-primary mx-auto rounded-full"></div>
       </div>
 
@@ -197,14 +195,14 @@ const WhatDefinesUsSection: React.FC = () => (
 const EmpoweringCommunitySection: React.FC = () => (
   <section
     id="empowering-community"
-    className="py-12 sm:py-16 lg:py-20 xl:py-24 bg-[#C2C2C2] dark:bg-[#000000]"
+    className="py-12 sm:py-16 lg:py-20 xl:py-24 bg-[#C2C2C2] "
     aria-labelledby="empowering-heading"
   >
     <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-7xl">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 xl:gap-16 items-start">
         {/* Left: Image + Title, Copy, Stats + CTA */}
         <div className="space-y-6 sm:space-y-8">
-          <div className="overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm group">
+          <div className="overflow-hidden rounded-2xl border border-slate-200 shadow-sm group">
             <img
               src="https://res.cloudinary.com/nairobidevops/image/upload/v1754543466/Maamun_Profile_Photo000_-_Maamun_Bwanakombo_npfvyl.png"
               alt="Smiling community leader standing in front of tiled wall"
@@ -216,11 +214,11 @@ const EmpoweringCommunitySection: React.FC = () => (
           <div className="space-y-4">
             <h2
               id="empowering-heading"
-              className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-black dark:text-white"
+              className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-black "
             >
               Empowering the Nairobi DevOps Community
             </h2>
-            <p className="text-base sm:text-lg text-black dark:text-slate-300 max-w-2xl">
+            <p className="text-base sm:text-lg text-black max-w-2xl">
               Maamun Bwanakombo&apos;s vision and leadership continue to shape a thriving, inclusive
               tech ecosystem across Kenya and beyond.
             </p>
@@ -268,12 +266,10 @@ const EmpoweringCommunitySection: React.FC = () => (
               <div key={item.title} className="group">
                 <div className="flex items-start gap-4">
                   <div>
-                    <h3 className="text-lg sm:text-xl md:text-2xl font-semibold text-black dark:text-slate-100">
+                    <h3 className="text-lg sm:text-xl md:text-2xl font-semibold text-black ">
                       {item.title}
                     </h3>
-                    <p className="mt-2 text-black dark:text-slate-300 leading-relaxed">
-                      {item.content}
-                    </p>
+                    <p className="mt-2 text-black leading-relaxed">{item.content}</p>
                   </div>
                 </div>
               </div>
@@ -285,43 +281,37 @@ const EmpoweringCommunitySection: React.FC = () => (
             className="grid grid-cols-2 sm:grid-cols-3 gap-4 sm:gap-6"
             aria-label="Community impact statistics"
           >
-            <div className="bg-slate-50 dark:bg-black/50 p-4 rounded-lg">
+            <div className="bg-slate-50 p-4 rounded-lg">
               <dt className="sr-only">Members reached</dt>
               <dd>
-                <span className="text-2xl sm:text-3xl md:text-4xl font-bold text-primary dark:text-sky-400 block">
+                <span className="text-2xl sm:text-3xl md:text-4xl font-bold text-primary block">
                   3000+
                 </span>
-                <span className="text-xs sm:text-sm mt-1 text-black dark:text-slate-400 block">
-                  members reached
-                </span>
+                <span className="text-xs sm:text-sm mt-1 text-black block">members reached</span>
               </dd>
             </div>
-            <div className="bg-slate-50 dark:bg-black/50 p-4 rounded-lg">
+            <div className="bg-slate-50 p-4 rounded-lg">
               <dt className="sr-only">Workshops hosted</dt>
               <dd>
-                <span className="text-2xl sm:text-3xl md:text-4xl font-bold text-primary dark:text-sky-400 block">
+                <span className="text-2xl sm:text-3xl md:text-4xl font-bold text-primary block">
                   50+
                 </span>
-                <span className="text-xs sm:text-sm mt-1 text-black dark:text-slate-400 block">
-                  workshops hosted
-                </span>
+                <span className="text-xs sm:text-sm mt-1 text-black block">workshops hosted</span>
               </dd>
             </div>
-            <div className="bg-slate-50 dark:bg-black/50 p-4 rounded-lg">
+            <div className="bg-slate-50 p-4 rounded-lg">
               <dt className="sr-only">Campuses engaged</dt>
               <dd>
-                <span className="text-2xl sm:text-3xl md:text-4xl font-bold text-primary dark:text-sky-400 block">
+                <span className="text-2xl sm:text-3xl md:text-4xl font-bold text-primary block">
                   10+
                 </span>
-                <span className="text-xs sm:text-sm mt-1 text-black dark:text-slate-400 block">
-                  campuses engaged
-                </span>
+                <span className="text-xs sm:text-sm mt-1 text-black block">campuses engaged</span>
               </dd>
             </div>
           </dl>
 
           {/* Quote card */}
-          <figure className="rounded-2xl bg-black text-white p-6 sm:p-8 shadow-xl transform transition-all duration-300 hover:shadow-2xl hover:-translate-y-1 dark:bg-[#000000]">
+          <figure className="rounded-2xl bg-black text-white p-6 sm:p-8 shadow-xl transform transition-all duration-300 hover:shadow-2xl hover:-translate-y-1 ">
             <blockquote className="text-lg sm:text-xl leading-relaxed">
               &ldquo;DevOps is about people first. Tools come second.&rdquo;
             </blockquote>
@@ -335,19 +325,16 @@ const EmpoweringCommunitySection: React.FC = () => (
 
 // --- Campus Tour Section Component ---
 const CampusTourSection: React.FC = () => (
-  <section
-    id="campustour"
-    className="py-16 md:py-24 bg-white text-black dark:bg-ndc-darkblue dark:text-white"
-  >
+  <section id="campustour" className="py-16 md:py-24 bg-white text-black ">
     <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-7xl">
       <div className="text-center max-w-4xl mx-auto mb-16">
-        <h2 className="text-2xl sm:text-3xl md:text-4xl font-bold mb-6 text-black dark:text-white">
+        <h2 className="text-2xl sm:text-3xl md:text-4xl font-bold mb-6 text-black ">
           Nairobi DevOps Community Campus Tour
         </h2>
-        <h3 className="text-xl sm:text-2xl md:text-3xl font-bold text-black dark:text-white mb-8 leading-tight">
+        <h3 className="text-xl sm:text-2xl md:text-3xl font-bold text-black mb-8 leading-tight">
           Bringing Real-World DevOps to Kenya&apos;s Universities
         </h3>
-        <p className="text-lg text-black dark:text-white max-w-4xl mx-auto leading-relaxed">
+        <p className="text-lg text-black max-w-4xl mx-auto leading-relaxed">
           The Campus Tour is our nationwide outreach initiative designed to equip students with
           practical DevOps and cloud computing skills—right on their campuses. We partner with
           leading tech groups to deliver hands-on sessions, expert talks, and career guidance that
@@ -358,7 +345,7 @@ const CampusTourSection: React.FC = () => (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-20 max-w-6xl mx-auto items-start">
         {/* Why Invite Us */}
         <div>
-          <h4 className="text-2xl font-bold text-black dark:text-white mb-8">Why Invite Us</h4>
+          <h4 className="text-2xl font-bold text-black mb-8">Why Invite Us</h4>
           <div className="space-y-6">
             {[
               {
@@ -386,13 +373,11 @@ const CampusTourSection: React.FC = () => (
               return (
                 <div key={item.text} className="flex items-start gap-4">
                   <div className="flex-shrink-0 mt-1">
-                    <div className="w-10 h-10 rounded-full bg-sky-100 dark:bg-sky-900/30 flex items-center justify-center">
-                      <Icon className="w-5 h-5 text-sky-600 dark:text-sky-400" />
+                    <div className="w-10 h-10 rounded-full bg-sky-100 flex items-center justify-center">
+                      <Icon className="w-5 h-5 text-sky-600 " />
                     </div>
                   </div>
-                  <p className="text-lg text-black leading-relaxed dark:text-white pt-1.5">
-                    {item.text}
-                  </p>
+                  <p className="text-lg text-black leading-relaxed pt-1.5">{item.text}</p>
                 </div>
               );
             })}
@@ -433,17 +418,17 @@ const CampusTourSection: React.FC = () => (
 
 // --- DevOps Culture Section Component ---
 const DevOpsCultureSection: React.FC = () => (
-  <section className="py-20 bg-primary-light-blue dark:bg-black dark:text-white">
+  <section className="py-20 bg-primary-light-blue ">
     <div className="container mx-auto px-4">
       {/* Heading + Subheading */}
       <div className="max-w-4xl mx-auto text-center">
-        <h2 className="text-4xl md:text-5xl font-extrabold tracking-tight text-black dark:text-white">
+        <h2 className="text-4xl md:text-5xl font-extrabold tracking-tight text-black ">
           DevOps Culture for High-Impact Teams
         </h2>
-        <p className="mt-4 text-xl md:text-2xl font-semibold text-black/80 dark:text-white">
+        <p className="mt-4 text-xl md:text-2xl font-semibold text-black/80 ">
           Empowering Teams to Build, Ship, and Scale with Confidence
         </p>
-        <p className="mt-8 text-base md:text-lg text-black/80 dark:text-white">
+        <p className="mt-8 text-base md:text-lg text-black/80 ">
           At Nairobi DevOps Community, we believe that DevOps is more than just tools—it&apos;s a
           culture of collaboration, automation, and continuous improvement. Our corporate training
           programs are designed to help organizations transform their development and operations
@@ -455,8 +440,8 @@ const DevOpsCultureSection: React.FC = () => (
       <div className="mt-14 grid grid-cols-1 lg:grid-cols-2 gap-10 items-start max-w-6xl mx-auto">
         {/* Left: What We Offer */}
         <div>
-          <h3 className="text-2xl font-bold text-black dark:text-white">What We Offer</h3>
-          <ul className="mt-8 space-y-8 dark:text-white">
+          <h3 className="text-2xl font-bold text-black ">What We Offer</h3>
+          <ul className="mt-8 space-y-8 ">
             <OfferItem iconBg="bg-white" title="Customized Workshops" />
             <OfferItem iconBg="bg-white" title="Hands-On Labs" variant="labs" />
             <OfferItem iconBg="bg-white" title="DevOps Culture Coaching" variant="coaching" />
@@ -480,14 +465,14 @@ const DevOpsCultureSection: React.FC = () => (
 
 // --- DevOps Courses Section Component ---
 const DevOpsCoursesSection: React.FC = () => (
-  <section className="py-16 bg-white dark:bg-neutral-900">
+  <section className="py-16 bg-white ">
     <div className="container mx-auto px-4">
       {/* Section intro */}
       <div className="max-w-3xl mx-auto text-center">
-        <h2 className="text-3xl md:text-4xl font-bold tracking-tight text-neutral-900 dark:text-white">
+        <h2 className="text-3xl md:text-4xl font-bold tracking-tight text-neutral-900 ">
           DevOps Courses
         </h2>
-        <p className="mt-4 text-sm md:text-base text-neutral-600 dark:text-neutral-300">
+        <p className="mt-4 text-sm md:text-base text-neutral-600 ">
           Whether you’re just starting out or scaling your DevOps expertise, our curated
           courses—delivered in partnership with leading trainers—equip you with the skills to thrive
           in today’s tech landscape.
@@ -496,14 +481,12 @@ const DevOpsCoursesSection: React.FC = () => (
 
       {/* Upskill subheading */}
       <div className="mt-12 max-w-3xl mx-auto text-center mb-6">
-        <h3 className="text-xl md:text-2xl font-semibold text-neutral-900 dark:text-white">
-          Ready to Upskill?
-        </h3>
-        <p className="mt-2 text-sm md:text-base text-neutral-600 dark:text-neutral-300">
+        <h3 className="text-xl md:text-2xl font-semibold text-neutral-900 ">Ready to Upskill?</h3>
+        <p className="mt-2 text-sm md:text-base text-neutral-600 ">
           Our registration process is quick and simple. Follow the steps below to enroll in your
           preferred course.
         </p>
-        <p className="mt-2 text-xs md:text-sm text-neutral-600 dark:text-neutral-300">
+        <p className="mt-2 text-xs md:text-sm text-neutral-600 ">
           You’ll be done in just a few minutes — no guesswork, no confusion.
         </p>
       </div>
@@ -542,17 +525,17 @@ const DevOpsCoursesSection: React.FC = () => (
               </Card>
             ))
           ) : (
-            <div className="col-span-1 md:col-span-2 flex flex-col items-center justify-center text-center py-12 px-4 bg-gray-50 dark:bg-gray-800/50 rounded-2xl border border-dashed border-gray-300 dark:border-gray-700">
-              <div className="bg-sky-100 dark:bg-sky-900/30 p-4 rounded-full mb-6 relative">
-                <Bell className="w-10 h-10 text-sky-600 dark:text-sky-400" />
-                <span className="absolute top-0 right-0 w-3 h-3 bg-red-500 rounded-full animate-pulse border-2 border-white dark:border-gray-900"></span>
+            <div className="col-span-1 md:col-span-2 flex flex-col items-center justify-center text-center py-12 px-4 bg-gray-50 rounded-2xl border border-dashed border-gray-300 ">
+              <div className="bg-sky-100 p-4 rounded-full mb-6 relative">
+                <Bell className="w-10 h-10 text-sky-600 " />
+                <span className="absolute top-0 right-0 w-3 h-3 bg-red-500 rounded-full animate-pulse border-2 border-white "></span>
               </div>
 
-              <h3 className="text-xl md:text-2xl font-bold text-gray-900 dark:text-white mb-3">
+              <h3 className="text-xl md:text-2xl font-bold text-gray-900 mb-3">
                 No upcoming courses right now
               </h3>
 
-              <p className="text-gray-600 dark:text-gray-300 max-w-lg mb-8 leading-relaxed">
+              <p className="text-gray-600 max-w-lg mb-8 leading-relaxed">
                 We&apos;re currently planning our next batch of DevOps courses and workshops.
                 Subscribe to our newsletter to get notified as soon as registration opens!
               </p>

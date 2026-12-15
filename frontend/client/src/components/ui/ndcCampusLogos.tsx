@@ -83,10 +83,9 @@ export function NdcCampusLogos({ className, ...props }: NdcCampusLogosProps) {
             key={i}
             className={cn(
               "flex items-center justify-center bg-background px-4 py-8 md:p-8 border-r border-b",
-              (i === 0 || i === 7) && "bg-ndc-primary-light-blue dark:bg-secondary/30",
-              (i === 2 || i === 5) && "md:bg-ndc-primary-light-blue dark:md:bg-secondary/30",
-              (i === 3 || i === 4) &&
-                "bg-ndc-primary-light-blue md:bg-background dark:bg-secondary/30 md:dark:bg-background",
+              (i === 0 || i === 7) && "bg-ndc-primary-light-blue ",
+              (i === 2 || i === 5) && "md:bg-ndc-primary-light-blue ",
+              (i === 3 || i === 4) && "bg-ndc-primary-light-blue md:bg-background ",
               i >= 4 && "md:border-b-0",
               i % 4 === 3 && "border-r-0"
             )}
@@ -108,7 +107,7 @@ export function NdcCampusLogos({ className, ...props }: NdcCampusLogosProps) {
       <div className="-translate-x-1/2 -top-px pointer-events-none absolute left-1/2 w-screen border-t" />
 
       <LogoCard
-        className="relative border-r border-b bg-ndc-primary-light-blue dark:bg-secondary/30"
+        className="relative border-r border-b bg-ndc-primary-light-blue "
         initialLogo={initialLogos[0]}
         allLogos={allLogos}
       >
@@ -125,7 +124,7 @@ export function NdcCampusLogos({ className, ...props }: NdcCampusLogosProps) {
       />
 
       <LogoCard
-        className="relative border-r border-b md:bg-ndc-primary-light-blue dark:md:bg-secondary/30"
+        className="relative border-r border-b md:bg-ndc-primary-light-blue "
         initialLogo={initialLogos[2]}
         allLogos={allLogos}
       >
@@ -140,13 +139,13 @@ export function NdcCampusLogos({ className, ...props }: NdcCampusLogosProps) {
       </LogoCard>
 
       <LogoCard
-        className="relative border-b bg-ndc-primary-light-blue md:bg-background dark:bg-secondary/30 md:dark:bg-background"
+        className="relative border-b bg-ndc-primary-light-blue md:bg-background "
         initialLogo={initialLogos[3]}
         allLogos={allLogos}
       />
 
       <LogoCard
-        className="relative border-r border-b bg-ndc-primary-light-blue md:border-b-0 md:bg-background dark:bg-secondary/30 md:dark:bg-background"
+        className="relative border-r border-b bg-ndc-primary-light-blue md:border-b-0 md:bg-background "
         initialLogo={initialLogos[4]}
         allLogos={allLogos}
       >
@@ -157,7 +156,7 @@ export function NdcCampusLogos({ className, ...props }: NdcCampusLogosProps) {
       </LogoCard>
 
       <LogoCard
-        className="border-b bg-background md:border-r md:border-b-0 md:bg-ndc-primary-light-blue dark:md:bg-secondary/30"
+        className="border-b bg-background md:border-r md:border-b-0 md:bg-ndc-primary-light-blue "
         initialLogo={initialLogos[5]}
         allLogos={allLogos}
       />
@@ -165,7 +164,7 @@ export function NdcCampusLogos({ className, ...props }: NdcCampusLogosProps) {
       <LogoCard className="border-r" initialLogo={initialLogos[6]} allLogos={allLogos} />
 
       <LogoCard
-        className="bg-ndc-primary-light-blue dark:bg-secondary/30"
+        className="bg-ndc-primary-light-blue "
         initialLogo={initialLogos[7]}
         allLogos={allLogos}
       />

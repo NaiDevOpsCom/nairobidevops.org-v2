@@ -8,6 +8,7 @@
    CSS Variables
 ========================== */
 :root {
+  color-scheme: light;
   --background: hsl(0, 0%, 100%);
   --foreground: hsl(240, 10%, 3.9%);
   --muted: hsla(0, 0%, 0%, 0.2);
@@ -35,31 +36,6 @@
   --black-overlay: rgba(0, 0, 0, 0.7);
   --black-overlay80: rgba(0, 0, 0, 0.8);
   --background-secondary: hsl(0, 0%, 98%);
-}
-
-.dark {
-  --background: hsl(240, 10%, 3.9%);
-  --background-secondary: #898e99;
-  --foreground: hsl(0, 0%, 98%);
-  --muted: hsl(240, 3.7%, 15.9%);
-  --muted-foreground: hsl(240, 5%, 64.9%);
-  --popover: hsl(240, 10%, 3.9%);
-  --popover-foreground: hsl(0, 0%, 98%);
-  --card: hsl(240, 10%, 3.9%);
-  --card-foreground: hsl(0, 0%, 98%);
-  --border: hsl(240, 3.7%, 15.9%);
-  --input: hsl(240, 3.7%, 15.9%);
-  --primary: hsl(207, 90%, 54%);
-  --primary-foreground: hsl(240, 10%, 3.9%);
-  --secondary: hsla(0, 0%, 20%, 1);
-  --secondary-foreground: hsl(0, 0%, 100%);
-  --accent: hsl(240, 3.7%, 15.9%);
-  --accent-foreground: hsl(0, 0%, 98%);
-  --destructive-foreground: hsl(0, 0%, 98%);
-  --ring: hsl(240, 4.9%, 83.9%);
-  --nairobi-dark: #023047;
-  --faq-bg: #333333;
-  --faq-text: #ffffff;
 }
 
 /* ==========================

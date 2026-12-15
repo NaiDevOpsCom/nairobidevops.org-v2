@@ -146,16 +146,13 @@ export default function Eventspage() {
       </header>
 
       {/* Why Our Events Matter */}
-      <section
-        className="py-16 lg:py-24 bg-blue-50 dark:bg-ndc-darkblue"
-        aria-labelledby="why-events-matter-heading"
-      >
+      <section className="py-16 lg:py-24 bg-blue-50 " aria-labelledby="why-events-matter-heading">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-16 items-center">
             <div className="order-2 lg:order-1">
               <h2
                 id="why-events-matter-heading"
-                className="text-3xl md:text-4xl font-bold text-gray-900 dark:text-white mb-6"
+                className="text-3xl md:text-4xl font-bold text-gray-900 mb-6"
               >
                 Why Our Events Matter
               </h2>
@@ -167,9 +164,7 @@ export default function Eventspage() {
                         <Icon className="h-5 w-5" aria-hidden="true" />
                       </span>
                     </span>
-                    <span className="text-base md:text-lg text-gray-800 dark:text-gray-200">
-                      {title}
-                    </span>
+                    <span className="text-base md:text-lg text-gray-800 ">{title}</span>
                   </li>
                 ))}
               </ul>
@@ -198,11 +193,7 @@ export default function Eventspage() {
       <EventsTypeSection />
 
       {/* Meetups */}
-      <section
-        id="meetup"
-        className="py-16 lg:py-24 dark:bg-ndc-darkblue"
-        aria-labelledby="meetups-heading"
-      >
+      <section id="meetup" className="py-16 lg:py-24 " aria-labelledby="meetups-heading">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-12">
             <h2 id="meetups-heading" className="text-2xl md:text-3xl font-bold mb-4">
@@ -232,7 +223,7 @@ export default function Eventspage() {
 
       {/* Past Events Highlights */}
       <section
-        className="py-16 lg:py-24 bg-primary-light-blue dark:bg-ndc-darkblue"
+        className="py-16 lg:py-24 bg-primary-light-blue "
         aria-labelledby="past-events-heading"
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -262,7 +253,7 @@ export default function Eventspage() {
               asChild
               size="lg"
               variant="outline"
-              className="text-white bg-primary hover:bg-ndc-darkblue hover:text-white px-8 py-6 text-lg transition-all duration-300 shadow-lg dark:bg-white dark:text-primary dark:hover:bg-primary dark:hover:text-white"
+              className="text-white bg-primary hover:bg-ndc-darkblue hover:text-white px-8 py-6 text-lg transition-all duration-300 shadow-lg "
             >
               <a
                 href="https://www.youtube.com/@NairobiDevopsCommunity"
@@ -354,10 +345,7 @@ export default function Eventspage() {
       <section className="py-16 lg:py-24" aria-labelledby="faq-section-heading">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-12">
-            <h2
-              id="faq-section-heading"
-              className="text-3xl md:text-4xl font-bold dark:text-white mb-4"
-            >
+            <h2 id="faq-section-heading" className="text-3xl md:text-4xl font-bold mb-4">
               Frequently Asked Questions
             </h2>
             <p className="text-muted-foreground mt-2">
@@ -476,9 +464,9 @@ function FAQCarousel() {
               setIsPaused(true);
             }}
             aria-label="Previous FAQ slide"
-            className="p-2 rounded-full bg-primary/10 hover:bg-primary/20 dark:bg-white/10 dark:hover:bg-white/20 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="p-2 rounded-full bg-primary/10 hover:bg-primary/20 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
-            <ChevronLeft className="w-5 h-5 text-primary dark:text-white" aria-hidden="true" />
+            <ChevronLeft className="w-5 h-5 text-primary " aria-hidden="true" />
           </button>
 
           {/* Dot Indicators */}
@@ -495,9 +483,7 @@ function FAQCarousel() {
                   setIsPaused(true);
                 }}
                 className={`h-3 w-3 rounded-full transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                  i === slideIdx
-                    ? "bg-primary"
-                    : "bg-primary/20 dark:bg-slate-600 hover:bg-primary/40"
+                  i === slideIdx ? "bg-primary" : "bg-primary/20 hover:bg-primary/40"
                 }`}
               />
             ))}
@@ -510,9 +496,9 @@ function FAQCarousel() {
               setIsPaused(true);
             }}
             aria-label="Next FAQ slide"
-            className="p-2 rounded-full bg-primary/10 hover:bg-primary/20 dark:bg-white/10 dark:hover:bg-white/20 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="p-2 rounded-full bg-primary/10 hover:bg-primary/20 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
-            <ChevronRight className="w-5 h-5 text-primary dark:text-white" aria-hidden="true" />
+            <ChevronRight className="w-5 h-5 text-primary " aria-hidden="true" />
           </button>
         </div>
       )}

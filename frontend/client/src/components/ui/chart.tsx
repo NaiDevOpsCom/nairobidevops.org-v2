@@ -5,16 +5,13 @@ import * as RechartsPrimitive from "recharts";
 
 import { cn } from "@/lib/utils";
 
-// Format: { THEME_NAME: CSS_SELECTOR }
-const THEMES = { light: "", dark: ".dark" } as const;
-
 export type ChartConfig = {
   [k in string]: {
     label?: React.ReactNode;
     icon?: React.ComponentType;
   } & (
     | { color?: string; theme?: never }
-    | { color?: never; theme: Record<keyof typeof THEMES, string> }
+    | { color?: never; theme: Record<string, string> & { light: string } }
   );
 };
 
@@ -70,19 +67,14 @@ const ChartStyle = React.memo(({ id, config }: { id: string; config: ChartConfig
     return null;
   }
 
-  const styles = Object.entries(THEMES)
-    .map(([theme, prefix]) => {
-      const cssVars = colorConfig
-        .map(([key, itemConfig]) => {
-          const color =
-            itemConfig.theme?.[theme as keyof typeof itemConfig.theme] || itemConfig.color;
-          return color ? `  --color-${key}: ${color};` : null;
-        })
-        .filter(Boolean)
-        .join("\n");
-      return `${prefix} [data-chart=${id}] {\n${cssVars}\n}`;
+  const cssVars = colorConfig
+    .map(([key, itemConfig]) => {
+      const color = itemConfig.theme?.light || itemConfig.color;
+      return color ? `  --color-${key}: ${color};` : null;
     })
+    .filter(Boolean)
     .join("\n");
+  const styles = `[data-chart=${id}] {\n${cssVars}\n}`;
 
   return (
     <style

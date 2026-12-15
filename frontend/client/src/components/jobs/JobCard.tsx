@@ -6,13 +6,11 @@ import type { Eligibility, Job } from "@/lib/jobsApi";
 const ELIGIBILITY_BADGE: Record<Eligibility, { label: string; className: string }> = {
   africa_based: {
     label: "Africa-based",
-    className:
-      "bg-emerald-500/10 border-emerald-500/20 text-emerald-700 dark:text-emerald-400 font-semibold",
+    className: "bg-emerald-500/10 border-emerald-500/20 text-emerald-700 font-semibold",
   },
   open_worldwide: {
     label: "Open worldwide",
-    className:
-      "bg-emerald-500/10 border-emerald-500/20 text-emerald-700 dark:text-emerald-400 font-semibold",
+    className: "bg-emerald-500/10 border-emerald-500/20 text-emerald-700 font-semibold",
   },
   unclear: {
     label: "Eligibility unclear",
@@ -51,7 +49,7 @@ function UrgencyIndicator({ job }: { readonly job: Job }) {
 
   if (days <= 7) {
     return (
-      <span className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400">
+      <span className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 ">
         <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden="true" />
         Closes in {days}d — act fast
       </span>
@@ -60,7 +58,7 @@ function UrgencyIndicator({ job }: { readonly job: Job }) {
 
   if (days <= 14) {
     return (
-      <span className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+      <span className="flex items-center gap-1.5 text-xs text-amber-700 ">
         <span className="h-1.5 w-1.5 rounded-full bg-amber-400" aria-hidden="true" />
         <span aria-hidden="true">⚠</span> Closes in {days}d
       </span>
@@ -94,7 +92,7 @@ export function JobCard({ job }: { readonly job: Job }) {
     >
       {job.is_featured && (
         <div className="absolute -top-2 left-4">
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-primary/20 text-blue-700 dark:text-blue-300 border border-primary/30">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-primary/20 text-blue-700 border border-primary/30">
             ⭐ Featured
           </span>
         </div>
@@ -127,7 +125,7 @@ export function JobCard({ job }: { readonly job: Job }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-blue-500/10 border border-blue-500/20 text-blue-700 dark:text-blue-400 font-medium">
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-blue-500/10 border border-blue-500/20 text-blue-700 font-medium">
               <MapPin className="h-3 w-3" aria-hidden="true" />
               {job.location_detail ??
                 job.location_type?.replaceAll("_", " ") ??

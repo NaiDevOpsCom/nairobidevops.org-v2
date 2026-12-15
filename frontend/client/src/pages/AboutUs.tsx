@@ -126,11 +126,11 @@ export default function AboutUs() {
       </section>
 
       {/* Our Purpose Section */}
-      <section className="py-20 bg-[#E6E6E6] dark:bg-ndc-darkblue">
+      <section className="py-20 bg-[#E6E6E6] ">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-16">
             <h2 className="text-4xl md:text-5xl font-bold text-primary mb-4">Our Purpose</h2>
-            <h3 className="text-3xl font-bold text-black dark:text-white">
+            <h3 className="text-3xl font-bold text-black ">
               Mission, Vision & Real Stories in Action
             </h3>
           </div>
@@ -138,10 +138,8 @@ export default function AboutUs() {
           <div className="grid lg:grid-cols-2 gap-12 items-start">
             <div className="space-y-8">
               <div>
-                <h3 className="text-2xl font-bold text-gray-900 dark:text-white mb-4">
-                  Our Mission
-                </h3>
-                <p className="text-gray-600 dark:text-gray-300 leading-relaxed">
+                <h3 className="text-2xl font-bold text-gray-900 mb-4">Our Mission</h3>
+                <p className="text-gray-600 leading-relaxed">
                   To create a supportive and inclusive community that empowers individuals and
                   organizations to embrace DevOps practices, fostering innovation and excellence in
                   software delivery across Nairobi and beyond.
@@ -149,17 +147,15 @@ export default function AboutUs() {
               </div>
 
               <div>
-                <h3 className="text-2xl font-bold text-gray-900 dark:text-white mb-4">
-                  Our Vision
-                </h3>
-                <p className="text-gray-600 dark:text-gray-300 leading-relaxed">
+                <h3 className="text-2xl font-bold text-gray-900 mb-4">Our Vision</h3>
+                <p className="text-gray-600 leading-relaxed">
                   To be the leading DevOps community in East Africa, recognized for our commitment
                   to knowledge sharing, skill development, and industry collaboration that drives
                   digital transformation across the region.
                 </p>
               </div>
               <Button
-                className="bg-primary hover:bg-ndc-darkblue text-white dark:bg-white dark:hover:bg-primary dark:text-black "
+                className="bg-primary hover:bg-ndc-darkblue text-white "
                 onClick={() => navigate("/community")}
               >
                 See Us In Action
@@ -167,9 +163,7 @@ export default function AboutUs() {
             </div>
 
             <div className="space-y-6">
-              <h3 className="text-2xl font-bold text-gray-900 dark:text-white">
-                Inside Nairobi DevOps
-              </h3>
+              <h3 className="text-2xl font-bold text-gray-900 ">Inside Nairobi DevOps</h3>
               <p>Discover what fuels our community—from shared learning to lasting impact.</p>
 
               <div className="relative">
@@ -190,11 +184,9 @@ export default function AboutUs() {
       </section>
 
       {/* Our Story Section */}
-      <section className="py-20 dark:bg-accent">
+      <section className="py-20 ">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <h2 className="text-3xl md:text-4xl text-center font-bold text-gray-900 dark:text-white">
-            Our Story
-          </h2>
+          <h2 className="text-3xl md:text-4xl text-center font-bold text-gray-900 ">Our Story</h2>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-center mt-4">
             {/* Images on the left */}
@@ -219,7 +211,7 @@ export default function AboutUs() {
                   "https://ik.imagekit.io/nairobidevops/ndcAssets/DSC_6977%20copy.jpg?updatedAt=1764488001247"
                 }
                 alt={storyImages[1]?.alt || "Nairobi DevOps Community"}
-                className="rounded-lg shadow-2xl absolute right-0 bottom-0 w-3/5 h-3/5 lg:w-[65%] lg:h-[65%] object-cover border-4 border-primary/50 dark:border-primary transition-transform duration-300 hover:scale-110 hover:-rotate-2 hover:shadow-primary"
+                className="rounded-lg shadow-2xl absolute right-0 bottom-0 w-3/5 h-3/5 lg:w-[65%] lg:h-[65%] object-cover border-4 border-primary/50 transition-transform duration-300 hover:scale-110 hover:-rotate-2 hover:shadow-primary"
                 width={300}
                 height={300}
                 loading="lazy"
@@ -228,7 +220,7 @@ export default function AboutUs() {
             </div>
             {/* Paragraph on the right */}
             <div className="space-y-6">
-              <p className="text-gray-600 dark:text-gray-300 leading-relaxed">
+              <p className="text-gray-600 leading-relaxed">
                 Founded in 2023, the Nairobi DevOps Community emerged from a simple observation: the
                 need for a dedicated space where DevOps professionals, enthusiasts, and learners
                 could connect, share knowledge, and grow together. What started as a small group of
@@ -269,13 +261,11 @@ export default function AboutUs() {
       </section>
 
       {/* Who We Are Section */}
-      <section className="py-20 bg-background dark:bg-ndc-darkblue">
+      <section className="py-20 bg-background ">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-16">
-            <h2 className="text-4xl md:text-5xl font-bold text-gray-900 dark:text-white mb-6">
-              Who We Are
-            </h2>
-            <p className="text-xl text-gray-600 dark:text-gray-300 max-w-3xl mx-auto">
+            <h2 className="text-4xl md:text-5xl font-bold text-gray-900 mb-6">Who We Are</h2>
+            <p className="text-xl text-gray-600 max-w-3xl mx-auto">
               A diverse community of DevOps professionals, enthusiasts, and learners committed to
               advancing the practice of DevOps in Nairobi and beyond.
             </p>
@@ -329,10 +319,8 @@ export default function AboutUs() {
 
             <div className="space-y-8">
               <div>
-                <h3 className="text-2xl font-bold text-gray-900 dark:text-white mb-4">
-                  What Drives Us
-                </h3>
-                <p className="text-gray-600 dark:text-gray-300 leading-relaxed">
+                <h3 className="text-2xl font-bold text-gray-900 mb-4">What Drives Us</h3>
+                <p className="text-gray-600 leading-relaxed">
                   Our community is driven by a shared passion for DevOps practices and a commitment
                   to continuous learning. We believe in the power of collaboration, knowledge
                   sharing, and hands-on experience to transform how organizations deliver software.
@@ -340,7 +328,7 @@ export default function AboutUs() {
               </div>
 
               <div className="space-y-6">
-                <h3 className="text-2xl font-bold text-gray-900 dark:text-white">Objectives</h3>
+                <h3 className="text-2xl font-bold text-gray-900 ">Objectives</h3>
                 <div className="space-y-4">
                   {objectivesData.map((objective) => (
                     <div key={objective.number} className="flex gap-4">
@@ -348,12 +336,8 @@ export default function AboutUs() {
                         {objective.number}
                       </div>
                       <div>
-                        <h4 className="font-semibold text-gray-900 dark:text-white mb-2">
-                          {objective.title}
-                        </h4>
-                        <p className="text-gray-600 dark:text-gray-300 text-sm">
-                          {objective.description}
-                        </p>
+                        <h4 className="font-semibold text-gray-900 mb-2">{objective.title}</h4>
+                        <p className="text-gray-600 text-sm">{objective.description}</p>
                       </div>
                     </div>
                   ))}
@@ -366,7 +350,7 @@ export default function AboutUs() {
 
       {/* Our Team Section */}
 
-      <section className="py-16 md:py-24 bg-primary-light-blue relative overflow-hidden dark:bg-accent dark:text-white">
+      <section className="py-16 md:py-24 bg-primary-light-blue relative overflow-hidden ">
         <div className="absolute inset-0 opacity-5 bg-cover bg-center" />
         <div className="container mx-auto px-4 relative">
           <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-6 mb-12">
@@ -477,13 +461,13 @@ export default function AboutUs() {
       </section>
 
       {/* Team gallery meetup  */}
-      <section className="py-20 bg-background dark:bg-ndc-darkblue">
+      <section className="py-20 bg-background ">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-12">
-            <h2 className="text-3xl md:text-4xl font-bold text-gray-900 dark:text-white mb-4">
+            <h2 className="text-3xl md:text-4xl font-bold text-gray-900 mb-4">
               Inside Our Community Outside Leadership
             </h2>
-            <p className="text-gray-600 dark:text-gray-300 max-w-2xl mx-auto">
+            <p className="text-gray-600 max-w-2xl mx-auto">
               From leadership meetups to shared moments of learning and celebration, these snapshots
               capture the energy, connection, and passion that power our community.
             </p>

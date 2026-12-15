@@ -260,7 +260,7 @@ export default function DonationPage() {
       </section>
 
       {/* Impact Section */}
-      <section className="py-20 bg-primary-light-blue dark:bg-ndc-darkblue">
+      <section className="py-20 bg-primary-light-blue ">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col lg:flex-row gap-12 items-center">
             {/* Impact - Images Grid (randomized from communityGallery for better reuse + perf) */}

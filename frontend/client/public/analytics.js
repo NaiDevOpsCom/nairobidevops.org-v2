@@ -96,60 +96,10 @@
 
   // ── Banner ─────────────────────────────────────────────────────────────────
   const BANNER_ID = "ndc-consent-banner";
-  let themeObserver = null;
-  let themeMediaQuery = null;
-  let themeMediaListener = null;
-
-  function isDark() {
-    const el = document.documentElement;
-    if (el.classList.contains("dark")) return true;
-    if (el.classList.contains("light")) return false;
-    return window.matchMedia("(prefers-color-scheme: dark)").matches;
-  }
-
   function applyBannerTheme(root) {
-    const target = root || document.getElementById(BANNER_ID);
-    if (!target) return;
-    const dark = isDark();
-    target.style.setProperty("--ndc-bg", dark ? "#18181b" : "#ffffff");
-    target.style.setProperty("--ndc-fg", dark ? "#fafafa" : "#18181b");
-    target.style.setProperty("--ndc-border", dark ? "#3f3f46" : "#d4d4d8");
-  }
-
-  function stopBannerThemeSync() {
-    if (themeObserver) {
-      themeObserver.disconnect();
-      themeObserver = null;
-    }
-    if (themeMediaQuery && themeMediaListener) {
-      if (themeMediaQuery.removeEventListener) {
-        themeMediaQuery.removeEventListener("change", themeMediaListener);
-      } else if (themeMediaQuery.removeListener) {
-        themeMediaQuery.removeListener(themeMediaListener);
-      }
-    }
-    themeMediaQuery = null;
-    themeMediaListener = null;
-  }
-
-  function startBannerThemeSync() {
-    stopBannerThemeSync();
-    if (typeof MutationObserver !== "undefined") {
-      themeObserver = new MutationObserver(() => applyBannerTheme());
-      themeObserver.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ["class"],
-      });
-    }
-    if (window.matchMedia) {
-      themeMediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-      themeMediaListener = () => applyBannerTheme();
-      if (themeMediaQuery.addEventListener) {
-        themeMediaQuery.addEventListener("change", themeMediaListener);
-      } else if (themeMediaQuery.addListener) {
-        themeMediaQuery.addListener(themeMediaListener);
-      }
-    }
+    root.style.setProperty("--ndc-bg", "#ffffff");
+    root.style.setProperty("--ndc-fg", "#18181b");
+    root.style.setProperty("--ndc-border", "#d4d4d8");
   }
 
   function injectStyles() {
@@ -178,7 +128,6 @@
   function closeBanner() {
     const existing = document.getElementById(BANNER_ID);
     if (existing) existing.remove();
-    stopBannerThemeSync();
   }
 
   function choose(value) {
@@ -226,7 +175,6 @@
     box.append(text, actions);
     root.appendChild(box);
     document.body.appendChild(root);
-    startBannerThemeSync();
   }
 
   // Public hook for the privacy policy's "open cookie settings" control.

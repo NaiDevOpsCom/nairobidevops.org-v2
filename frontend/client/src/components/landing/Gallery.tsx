@@ -31,7 +31,7 @@ export default function Gallery() {
         imagePool={communityGallery}
         title="Snapshots of Our Journey"
         description="Explore moments from our Events, MeetUps, workshops, community events, and Collaborations"
-        className="bg-[#d3d3d3] dark:bg-ndc-darkblue"
+        className="bg-[#d3d3d3] "
       />
     </div>
   );

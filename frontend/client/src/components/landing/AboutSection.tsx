@@ -27,15 +27,10 @@ export default function AboutSection() {
   );
 
   return (
-    <section
-      id="about"
-      className="py-20 bg-[#d3d3d3] dark:bg-ndc-darkblue transition-colors duration-300"
-    >
+    <section id="about" className="py-20 bg-[#d3d3d3] transition-colors duration-300">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="text-center mb-16">
-          <h2 className="text-3xl md:text-4xl font-bold mb-4 text-primary dark:text-primary">
-            About Us
-          </h2>
+          <h2 className="text-3xl md:text-4xl font-bold mb-4 text-primary ">About Us</h2>
         </div>
 
         <div className="grid lg:grid-cols-2 gap-12 items-center">
@@ -54,29 +49,27 @@ export default function AboutSection() {
           </div>
 
           {/* Text Content on the Right */}
-          <div className="space-y-6 text-foreground dark:text-white">
+          <div className="space-y-6 text-foreground ">
             <h3 className="text-2xl font-semibold mb-4">
               Building a Stronger Tech Community Through DevOps.
             </h3>
-            <p className="text-foreground dark:text-white leading-relaxed">
+            <p className="text-foreground leading-relaxed">
               As part of Nairobi’s growing tech ecosystem, we’re fostering inclusive learning,
               collaboration, and innovation among DevOps engineers, developers, designers, students,
               and tech enthusiasts across Kenya and beyond.
             </p>
 
-            <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-8 bg-primary-light-blue dark:bg-[#FFFFFF99] rounded-xl p-6">
+            <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-8 bg-primary-light-blue rounded-xl p-6">
               {displayedStats.map((stat) => {
                 const Icon = stat.icon ? iconMap[stat.icon] : null;
                 return (
                   <div key={stat.id} className="flex items-center gap-4">
                     {Icon && <Icon className="h-10 w-10 text-primary shrink-0" />}
                     <div className="text-left">
-                      <div className="text-2xl font-bold text-foreground dark:text-black">
+                      <div className="text-2xl font-bold text-foreground ">
                         <StatisticCounter endValue={stat.number} />
                       </div>
-                      <div className="text-sm text-muted-foreground dark:text-black">
-                        {stat.label}
-                      </div>
+                      <div className="text-sm text-muted-foreground ">{stat.label}</div>
                     </div>
                   </div>
                 );
@@ -86,7 +79,7 @@ export default function AboutSection() {
             <div className="flex items-center space-x-4 pt-4 ">
               <Button
                 size="lg"
-                className="hover:bg-ndc-darkblue transition-colors duration-200 dark:hover:bg-white dark:text-black"
+                className="hover:bg-ndc-darkblue transition-colors duration-200 "
                 onClick={handleKnowUsClick}
               >
                 Get to Know Us

@@ -17,7 +17,7 @@ const columnizedTestimonials = [0, 1, 2].map((columnIndex) =>
 
 export default function Testimonials() {
   return (
-    <section className="py-20 bg-background dark:bg-accent transition-colors duration-300">
+    <section className="py-20 bg-background transition-colors duration-300">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <motion.div
           initial={{ opacity: 0, y: 24 }}
