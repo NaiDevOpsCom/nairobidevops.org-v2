@@ -79,13 +79,19 @@ export default function Jobs() {
       <Navbar />
 
       {/* ── Hero ─────────────────────────────────────────────────────────── */}
-      <section className="bg-accent/30 dark:bg-accent/10 border-b border-border py-14">
+      <section
+        aria-labelledby="jobs-page-title"
+        className="bg-accent/30 dark:bg-accent/10 border-b border-border py-14"
+      >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-6">
           <p className="text-xs font-mono tracking-widest text-muted-foreground uppercase">
             {"// open roles · updated daily"}
           </p>
 
-          <h1 className="text-4xl md:text-5xl font-bold tracking-tight text-foreground">
+          <h1
+            id="jobs-page-title"
+            className="text-4xl md:text-5xl font-bold tracking-tight text-foreground"
+          >
             DevOps Jobs for African Engineers
           </h1>
 
@@ -187,7 +193,7 @@ export default function Jobs() {
                 <SlidersHorizontal className="h-4 w-4" />
                 Filters
                 {activeFilterCount > 0 && (
-                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[10px] font-bold text-white">
+                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground">
                     {activeFilterCount}
                   </span>
                 )}
@@ -247,7 +253,14 @@ export default function Jobs() {
           </aside>
 
           {/* Jobs list */}
-          <section className="flex-1 space-y-4" aria-label="Job listings" aria-busy={isFetching}>
+          <section
+            className="flex-1 space-y-4"
+            aria-labelledby="job-listings-heading"
+            aria-busy={isFetching}
+          >
+            <h2 id="job-listings-heading" className="sr-only">
+              Job listings
+            </h2>
             <SourceBanner sources={sourceStatus} />
             {isStale && <StaleBanner onRetry={refetch} />}
 
@@ -369,14 +382,19 @@ export default function Jobs() {
       </main>
 
       {/* ── Employer CTA ─────────────────────────────────────────────────── */}
-      <section className="bg-ndc-darkblue text-[#F5F5F7] border-t border-white/10 py-16">
+      <section
+        aria-labelledby="employer-cta-title"
+        className="bg-ndc-darkblue text-[#F5F5F7] border-t border-white/10 py-16"
+      >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col lg:flex-row items-center justify-between gap-10">
             <div className="max-w-xl space-y-3 text-center lg:text-left">
-              <p className="text-xs font-mono text-primary uppercase tracking-widest">
+              <p className="text-xs font-mono text-primary-light-blue uppercase tracking-widest">
                 {"// for employers"}
               </p>
-              <h2 className="text-2xl md:text-3xl font-bold">Hire DevOps talent across Africa</h2>
+              <h2 id="employer-cta-title" className="text-2xl md:text-3xl font-bold">
+                Hire DevOps talent across Africa
+              </h2>
               <p className="text-sm text-white/70 leading-relaxed">
                 Connect with our vetted community of SREs, Platform Engineers, and Cloud Architects.
                 Post a role and reach engineers actively building Africa&apos;s infrastructure.
@@ -384,7 +402,7 @@ export default function Jobs() {
               <div className="flex flex-wrap gap-3 justify-center lg:justify-start pt-2">
                 <Button
                   asChild
-                  className="flex items-center text-lg px-8 py-4 hover:bg-white hover:text-primary transition-colors duration-200 overflow-hidden"
+                  className="flex items-center text-lg px-8 py-4 hover:bg-white hover:text-primary dark:hover:text-blue-800 transition-colors duration-200 overflow-hidden"
                 >
                   <a href="mailto:info@nairobidevops.org?subject=Job%20posting">Post a Job →</a>
                 </Button>
@@ -408,7 +426,7 @@ export default function Jobs() {
               ].map(({ value, label }) => (
                 <div key={label}>
                   <div className="text-3xl font-extrabold text-white">{value}</div>
-                  <div className="text-xs font-bold uppercase tracking-widest text-primary mt-1">
+                  <div className="text-xs font-bold uppercase tracking-widest text-primary-light-blue mt-1">
                     {label}
                   </div>
                 </div>

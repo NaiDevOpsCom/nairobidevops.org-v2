@@ -88,7 +88,7 @@ export function JobCard({ job }: { readonly job: Job }) {
         "relative flex flex-col md:flex-row gap-4 p-5 justify-between items-start md:items-center",
         "rounded-xl border transition-all duration-150",
         job.is_featured
-          ? "bg-[#141f16] border-primary/20 shadow-sm"
+          ? "bg-primary/5 border-primary/20 shadow-sm"
           : "bg-card border-border hover:bg-accent/30 hover:border-primary/20",
       ].join(" ")}
     >

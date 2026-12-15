@@ -34,7 +34,7 @@ export default function Footer() {
                   href="https://africadevops.org"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-primary hover:underline transition-colors"
+                  className="text-primary underline transition-colors"
                 >
                   Africa DevOps Summit
                 </a>
@@ -167,7 +167,7 @@ export default function Footer() {
                       target="_blank"
                       rel="noopener noreferrer"
                       aria-label="Subscribe Now (opens in a new tab)"
-                      className="inline-block text-lg px-8 py-4 font-medium rounded-lg shadow-lg hover:shadow-xl transition-all duration-200 text-white bg-primary hover:bg-ndc-darkblue text-center"
+                      className="inline-block text-lg px-8 py-4 font-medium rounded-lg shadow-lg hover:shadow-xl transition-all duration-200 text-primary-foreground bg-primary hover:bg-ndc-darkblue hover:text-white text-center"
                     >
                       Subscribe Now
                     </a>
@@ -244,7 +244,7 @@ export default function Footer() {
                 <button
                   type="button"
                   aria-label="Close donation card"
-                  className="absolute -top-3 -right-3 w-8 h-8 bg-primary hover:bg-ndc-darkblue text-white rounded-full flex items-center justify-center shadow-lg transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2"
+                  className="absolute -top-3 -right-3 w-8 h-8 bg-primary hover:bg-ndc-darkblue text-primary-foreground hover:text-white rounded-full flex items-center justify-center shadow-lg transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -277,7 +277,7 @@ export default function Footer() {
                       }
                     }
                   }}
-                  className="block w-full py-3 px-6 bg-primary hover:bg-ndc-darkblue text-white text-center font-semibold rounded-lg shadow-md hover:shadow-lg transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2"
+                  className="block w-full py-3 px-6 bg-primary hover:bg-ndc-darkblue text-primary-foreground hover:text-white text-center font-semibold rounded-lg shadow-md hover:shadow-lg transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2"
                 >
                   I&apos;ll donate now
                 </Link>

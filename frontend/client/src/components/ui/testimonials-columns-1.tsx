@@ -68,7 +68,13 @@ export function TestimonialsColumn({
                 </p>
                 <div className="flex items-center gap-3 mt-6">
                   <Avatar>
-                    <AvatarFallback className={avatarColor ? avatarColor : "bg-muted"}>
+                    <AvatarFallback
+                      className={
+                        avatarColor === "bg-primary"
+                          ? "bg-primary text-primary-foreground"
+                          : avatarColor || "bg-muted"
+                      }
+                    >
                       {avatar ??
                         name
                           .split(" ")

@@ -104,9 +104,9 @@ describe("jobs page: first load", () => {
     useJobsMock.mockReturnValue(result({ isFetching: true, jobs: [job()], total: 1 }));
     const { container } = await mount(<Jobs />);
 
-    expect(container.querySelector('[aria-label="Job listings"]')?.getAttribute("aria-busy")).toBe(
-      "true"
-    );
+    expect(
+      container.querySelector('[aria-labelledby="job-listings-heading"]')?.getAttribute("aria-busy")
+    ).toBe("true");
     expect(text(container)).toContain("updating…");
   });
 });

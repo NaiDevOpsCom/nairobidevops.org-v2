@@ -116,7 +116,7 @@ export default function Navbar() {
   };
 
   return (
-    <header className="bg-[#F5F5F580] border-b text-black border-border sticky top-0 z-50 transition-colors duration-300">
+    <header className="bg-background/80 border-b text-black dark:text-foreground border-border sticky top-0 z-50 transition-colors duration-300">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex justify-between items-center h-20">
           <div className="flex items-center">
@@ -136,7 +136,7 @@ export default function Navbar() {
               <button
                 key={link.href}
                 onClick={() => handleNavClick(link.href)}
-                className={`${isActive(link.href) ? "text-primary" : "text-black"} hover:text-primary focus:text-primary transition-colors`}
+                className={`${isActive(link.href) ? "text-primary" : "text-black dark:text-foreground"} hover:text-primary focus:text-primary transition-colors`}
               >
                 {link.label}
               </button>
@@ -145,7 +145,7 @@ export default function Navbar() {
 
           <div className="flex items-center space-x-4">
             <Button
-              className="hidden md:inline-flex bg-primary text-white hover:bg-[#023047] transition-colors duration-200"
+              className="hidden md:inline-flex bg-primary text-primary-foreground hover:bg-[#023047] hover:text-white transition-colors duration-200"
               onClick={() => {
                 setLocation("/partners");
                 setCurrentLocation("/partners");
@@ -159,6 +159,7 @@ export default function Navbar() {
               variant="ghost"
               size="icon"
               onClick={toggleTheme}
+              aria-label={theme === "light" ? "Switch to dark mode" : "Switch to light mode"}
               className="text-muted-foreground hover:text-foreground"
             >
               {theme === "light" ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
@@ -166,7 +167,12 @@ export default function Navbar() {
 
             <Sheet open={isOpen} onOpenChange={setIsOpen}>
               <SheetTrigger asChild>
-                <Button variant="ghost" size="icon" className="md:hidden">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Open navigation menu"
+                  className="md:hidden"
+                >
                   <Menu className="h-4 w-4" />
                 </Button>
               </SheetTrigger>
@@ -177,7 +183,12 @@ export default function Navbar() {
                 </SheetHeader>
                 <div className="flex justify-between items-center mb-6">
                   <span className="text-lg font-semibold">Menu</span>
-                  <Button variant="ghost" size="icon" onClick={() => setIsOpen(false)}>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Close navigation menu"
+                    onClick={() => setIsOpen(false)}
+                  >
                     <X className="h-4 w-4" />
                   </Button>
                 </div>
@@ -186,7 +197,7 @@ export default function Navbar() {
                     <button
                       key={link.href}
                       onClick={() => handleNavClick(link.href)}
-                      className={`${isActive(link.href) ? "text-primary" : "text-black"} text-left hover:text-primary focus:text-primary transition-colors py-2`}
+                      className={`${isActive(link.href) ? "text-primary" : "text-black dark:text-foreground"} text-left hover:text-primary focus:text-primary transition-colors py-2`}
                     >
                       {link.label}
                     </button>
