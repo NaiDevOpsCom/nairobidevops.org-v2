@@ -1,11 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_FILTERS, isAfricaFriendly, toggleIn } from "@/lib/jobFilters";
 import {
+  API_BASE,
+  ApiError,
   SAVED_RESULTS_TTL_MS,
   buildQueryString,
+  fetchJobs,
   loadSavedResults,
   parseJobsResponse,
+  resolveApiBase,
   saveResults,
 } from "@/lib/jobsApi";
 
@@ -49,6 +53,69 @@ describe("buildQueryString", () => {
     expect(params.get("eligibility")).toBe("africa_based");
     expect(params.get("sort")).toBe("closing_soon");
     expect(params.get("page")).toBe("3");
+  });
+});
+
+describe("resolveApiBase", () => {
+  it("defaults to the same-origin API root when unset or blank", () => {
+    expect(resolveApiBase(undefined)).toBe("/job/api");
+    expect(resolveApiBase("")).toBe("/job/api");
+    expect(resolveApiBase("   ")).toBe("/job/api");
+  });
+
+  it("keeps an explicit API root and strips trailing slashes", () => {
+    expect(resolveApiBase("https://nairobidevops.org/job/api")).toBe(
+      "https://nairobidevops.org/job/api"
+    );
+    expect(resolveApiBase("https://staging.nairobidevops.org/job/api//")).toBe(
+      "https://staging.nairobidevops.org/job/api"
+    );
+  });
+
+  it("is what the module actually requests from", () => {
+    expect(API_BASE).toBe("/job/api");
+  });
+});
+
+describe("fetchJobs", () => {
+  const fetchMock = vi.fn();
+
+  function stubFetch(response: Partial<Response> & { json?: () => Promise<unknown> }) {
+    fetchMock.mockResolvedValueOnce(response);
+    vi.stubGlobal("fetch", fetchMock);
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    fetchMock.mockReset();
+  });
+
+  it("calls the API root + /jobs with the query string and Accept header", async () => {
+    stubFetch({ ok: true, status: 200, json: async () => envelope });
+
+    const result = await fetchJobs("page=1&per_page=20");
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe("/job/api/jobs?page=1&per_page=20");
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({
+      headers: { Accept: "application/json" },
+    });
+    expect(result.jobs).toHaveLength(1);
+  });
+
+  it("throws an ApiError carrying the status and the URL on a non-2xx response", async () => {
+    stubFetch({ ok: false, status: 404, json: async () => ({}) });
+
+    const error = await fetchJobs("page=1").catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 404 });
+    expect((error as Error).message).toContain("/job/api/jobs?page=1");
+  });
+
+  it("throws when the body is not a valid envelope", async () => {
+    stubFetch({ ok: true, status: 200, json: async () => ({ error: "boom" }) });
+    await expect(fetchJobs("page=1")).rejects.toThrow(/missing the jobs array/);
   });
 });
 
@@ -114,7 +181,7 @@ describe("filter helpers", () => {
 
   it("isAfricaFriendly is true only for exactly Africa-based plus Open worldwide", () => {
     expect(
-      isAfricaFriendly({ ...DEFAULT_FILTERS, eligibility: ["open_worldwide", "africa_based"] }),
+      isAfricaFriendly({ ...DEFAULT_FILTERS, eligibility: ["open_worldwide", "africa_based"] })
     ).toBe(true);
     expect(isAfricaFriendly({ ...DEFAULT_FILTERS, eligibility: ["africa_based"] })).toBe(false);
     expect(isAfricaFriendly(DEFAULT_FILTERS)).toBe(false);

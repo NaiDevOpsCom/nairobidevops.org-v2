@@ -1,6 +1,10 @@
-import { resolve } from "path";
+import { resolve } from "node:path";
 
 import { defineConfig } from "vitest/config";
+
+// `import.meta.dirname` keeps this config loadable by Vite's native config loader
+// (which cannot provide `__dirname`).
+const here = import.meta.dirname;
 
 export default defineConfig({
   test: {
@@ -51,9 +55,9 @@ export default defineConfig({
 
   resolve: {
     alias: {
-      "@": resolve(__dirname, "client/src"),
-      "@shared": resolve(__dirname, "shared"),
-      "@assets": resolve(__dirname, "attached_assets"),
+      "@": resolve(here, "client/src"),
+      "@shared": resolve(here, "shared"),
+      "@assets": resolve(here, "attached_assets"),
     },
   },
 });

@@ -101,8 +101,24 @@ export interface JobsResponse {
 
 // ── Request ───────────────────────────────────────────────────────────────────
 
-/** Same-origin in every environment: the Vite proxy locally, Apache on the server. */
-export const API_BASE = (import.meta.env.VITE_API_URL ?? "/job/api").replace(/\/+$/, "");
+/**
+ * Same-origin default: the Vite dev proxy in development, Apache in production.
+ * `VITE_API_URL` must be the **API root** (e.g. `https://nairobidevops.org/job/api`),
+ * never the site root — requests are `${base}/jobs`.
+ */
+const DEFAULT_API_BASE = "/job/api";
+
+/**
+ * Normalise a configured API base. An unset or blank value falls back to the
+ * same-origin default, and trailing slashes are stripped so `${base}/jobs` can
+ * never produce a double slash.
+ */
+export function resolveApiBase(raw: string | undefined = import.meta.env.VITE_API_URL): string {
+  const trimmed = (raw ?? "").trim().replace(/\/+$/, "");
+  return trimmed === "" ? DEFAULT_API_BASE : trimmed;
+}
+
+export const API_BASE = resolveApiBase();
 
 /** Only params with a value are sent, and the array order is stable so it can key a cache. */
 export function buildQueryString(filters: JobFilters): string {
@@ -132,32 +148,105 @@ export class ApiError extends Error {
 }
 
 export async function fetchJobs(queryString: string, signal?: AbortSignal): Promise<JobsResponse> {
-  const response = await fetch(`${API_BASE}/jobs?${queryString}`, {
+  const url = `${API_BASE}/jobs?${queryString}`;
+  const response = await fetch(url, {
     signal,
     headers: { Accept: "application/json" },
   });
   if (!response.ok) {
-    throw new ApiError(response.status, `Jobs API returned ${response.status}`);
+    // The URL is in the message on purpose: a wrong API base shows up as a 404
+    // here, and the console log is how that gets diagnosed.
+    throw new ApiError(response.status, `Jobs API returned ${response.status} for ${url}`);
   }
   return parseJobsResponse(await response.json());
 }
 
 // ── Response validation ───────────────────────────────────────────────────────
 
+const ELIGIBILITIES: readonly string[] = [
+  "africa_based",
+  "open_worldwide",
+  "unclear",
+  "restricted",
+];
+const TRACKS: readonly string[] = ["core", "security", "software", "data_ai", "product", "qa"];
+const LOCATION_TYPES: readonly string[] = [
+  "africa_remote",
+  "africa_onsite",
+  "international_remote",
+];
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isJob(value: unknown): value is Job {
-  return (
-    isRecord(value) &&
-    typeof value.id === "number" &&
-    typeof value.title === "string" &&
-    typeof value.company === "string" &&
-    typeof value.page_path === "string" &&
-    typeof value.apply_path === "string" &&
-    Array.isArray(value.tags)
-  );
+function asString(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function asBoolean(value: unknown): boolean {
+  return value === true;
+}
+
+function asNumberOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Coerce one job. Identity fields are required; enum fields are validated and
+ * fall back to the safest label instead of dropping the listing or crashing the
+ * card (an unknown eligibility must never render as "Africa-based").
+ */
+function normalizeJob(value: unknown): Job | null {
+  if (!isRecord(value)) return null;
+  const { id, title, company, page_path, apply_path, tags } = value;
+  if (
+    typeof id !== "number" ||
+    typeof title !== "string" ||
+    typeof company !== "string" ||
+    typeof page_path !== "string" ||
+    typeof apply_path !== "string" ||
+    !Array.isArray(tags)
+  ) {
+    return null;
+  }
+
+  const eligibility = asString(value.eligibility);
+  const track = asString(value.track);
+  const locationType = asString(value.location_type);
+
+  return {
+    id,
+    slug: asString(value.slug),
+    page_path,
+    apply_path,
+    is_affiliate: asBoolean(value.is_affiliate),
+    title,
+    company,
+    role_type: asString(value.role_type),
+    track: (TRACKS.includes(track) ? track : "core") as Track,
+    location_type: (LOCATION_TYPES.includes(locationType)
+      ? locationType
+      : null) as LocationType | null,
+    location_detail: typeof value.location_detail === "string" ? value.location_detail : null,
+    eligibility: (ELIGIBILITIES.includes(eligibility) ? eligibility : "unclear") as Eligibility,
+    eligibility_evidence:
+      typeof value.eligibility_evidence === "string" ? value.eligibility_evidence : null,
+    verified: asBoolean(value.verified),
+    salary_min: asNumberOrNull(value.salary_min),
+    salary_max: asNumberOrNull(value.salary_max),
+    salary_currency: typeof value.salary_currency === "string" ? value.salary_currency : null,
+    salary_period:
+      value.salary_period === "monthly" || value.salary_period === "annual"
+        ? value.salary_period
+        : null,
+    tags: tags.filter((tag): tag is string => typeof tag === "string"),
+    source: asString(value.source),
+    posted_at: asString(value.posted_at),
+    closes_at: typeof value.closes_at === "string" ? value.closes_at : null,
+    days_remaining: asNumberOrNull(value.days_remaining),
+    is_featured: asBoolean(value.is_featured),
+  };
 }
 
 /**
@@ -172,7 +261,7 @@ export function parseJobsResponse(data: unknown): JobsResponse {
   if (typeof data.total !== "number" || typeof data.total_pages !== "number") {
     throw new Error("Jobs API response is missing pagination fields");
   }
-  const jobs = data.jobs.filter(isJob);
+  const jobs = data.jobs.map(normalizeJob).filter((job): job is Job => job !== null);
   const stats = isRecord(data.stats) ? data.stats : {};
   return {
     jobs,
@@ -188,7 +277,7 @@ export function parseJobsResponse(data: unknown): JobsResponse {
     facets: isRecord(data.facets) ? (data.facets as JobsFacets) : {},
     source_status: Array.isArray(data.source_status)
       ? (data.source_status.filter(
-          (s) => isRecord(s) && typeof s.name === "string" && typeof s.status === "string",
+          (s) => isRecord(s) && typeof s.name === "string" && typeof s.status === "string"
         ) as SourceStatus[])
       : [],
   };
@@ -215,7 +304,7 @@ export function saveResults(
   queryString: string,
   data: JobsResponse,
   storage: KeyValueStorage | null = defaultStorage(),
-  now: number = Date.now(),
+  now: number = Date.now()
 ): void {
   try {
     storage?.setItem(SAVED_PREFIX + queryString, JSON.stringify({ savedAt: now, data }));
@@ -227,7 +316,7 @@ export function saveResults(
 export function loadSavedResults(
   queryString: string,
   storage: KeyValueStorage | null = defaultStorage(),
-  now: number = Date.now(),
+  now: number = Date.now()
 ): JobsResponse | null {
   try {
     const raw = storage?.getItem(SAVED_PREFIX + queryString);

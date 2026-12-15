@@ -4,10 +4,10 @@ import { useCallback, useState } from "react";
 import Footer from "@/components/Footer";
 import { SourceBanner, StaleBanner } from "@/components/jobs/Banners";
 import { FilterPanel } from "@/components/jobs/FilterPanel";
+import { formatAgo } from "@/components/jobs/format";
 import { JobCard } from "@/components/jobs/JobCard";
 import { JobCardSkeleton } from "@/components/jobs/JobCardSkeleton";
 import { Pagination } from "@/components/jobs/Pagination";
-import { formatAgo } from "@/components/jobs/format";
 import Navbar from "@/components/Navbar";
 import Seo from "@/components/SEO";
 import { Button } from "@/components/ui/button";
@@ -48,6 +48,7 @@ export default function Jobs() {
     facets,
     sourceStatus,
     isLoading,
+    isFetching,
     isError,
     isStale,
     refetch,
@@ -246,12 +247,22 @@ export default function Jobs() {
           </aside>
 
           {/* Jobs list */}
-          <section className="flex-1 space-y-4" aria-label="Job listings">
+          <section className="flex-1 space-y-4" aria-label="Job listings" aria-busy={isFetching}>
             <SourceBanner sources={sourceStatus} />
             {isStale && <StaleBanner onRetry={refetch} />}
 
             <div className="flex items-center justify-between pb-4 border-b border-border">
-              <output className="text-sm text-muted-foreground">
+              {/*
+                A polite live region, not <output>: this is a status message, not a
+                form calculation result, and a bare <output> is neither announced on
+                update nor valid around the block content of the empty state below.
+              */}
+              <p
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+                className="text-sm text-muted-foreground"
+              >
                 {isLoading ? (
                   "Loading…"
                 ) : isError ? (
@@ -260,9 +271,10 @@ export default function Jobs() {
                   <>
                     <span className="font-bold text-foreground text-base">{total}</span>{" "}
                     {total === 1 ? "role" : "roles"} found
+                    {isFetching && <span className="ml-2 text-xs">· updating…</span>}
                   </>
                 )}
-              </output>
+              </p>
 
               <div className="hidden md:flex items-center gap-2">
                 <label htmlFor="sort-desktop" className="text-xs text-muted-foreground">
@@ -315,8 +327,11 @@ export default function Jobs() {
             )}
 
             {!isLoading && !isError && jobs.length === 0 && (
-              <output className="flex flex-col items-center gap-3 py-16 text-center bg-card border border-border rounded-xl">
-                <Search className="h-10 w-10 text-muted-foreground/40" />
+              <div
+                role="status"
+                className="flex flex-col items-center gap-3 py-16 text-center bg-card border border-border rounded-xl"
+              >
+                <Search className="h-10 w-10 text-muted-foreground/40" aria-hidden="true" />
                 <span className="font-medium text-foreground">No roles match your filters</span>
                 <span className="block text-sm text-muted-foreground">
                   Try adjusting your filters or check back tomorrow — we update listings daily.
@@ -324,7 +339,7 @@ export default function Jobs() {
                 <Button variant="outline" className="mt-1" onClick={clearFilters}>
                   Clear all filters
                 </Button>
-              </output>
+              </div>
             )}
 
             {!isLoading && !isError && jobs.length > 0 && (

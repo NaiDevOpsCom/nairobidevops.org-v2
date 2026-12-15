@@ -46,6 +46,12 @@ jobs:
       - name: Run root checks
         run: npm run check
 
+      # `npm run check` covers lint, types and formatting but not unit tests.
+      # Vitest runs against frontend/vitest.config.ts (root: ./client).
+      - name: Run frontend tests
+        working-directory: frontend
+        run: npm test
+
   backend:
     name: Backend checks
     runs-on: ubuntu-latest

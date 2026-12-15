@@ -5,6 +5,20 @@ Shared spec for the Django API (Task Plan L11) and the React listing (L15). Unti
 
 Base path: `/job/api`. Same origin everywhere (Vite proxy locally, Apache on the server). JSON only.
 
+### How the client builds the URL
+
+`frontend/client/src/lib/jobsApi.ts` owns this in one place:
+
+- `VITE_API_URL` is the **API root**, never the site root. Requests are `${VITE_API_URL}/jobs`.
+- Unset or blank falls back to the same-origin default `/job/api`.
+- Trailing slashes are stripped, so `${base}/jobs` cannot produce `//`.
+- `.env.production` → `https://nairobidevops.org/job/api`;
+  `.env.staging` → `https://staging.nairobidevops.org/job/api`.
+
+A site-root value (e.g. `https://nairobidevops.org/job`) resolves to `/job/jobs` and 404s. That
+regression is covered by `resolveApiBase` and `fetchJobs` tests in
+`frontend/client/src/lib/jobsApi.test.ts`.
+
 ## `GET /job/api/jobs`
 
 ### Query parameters

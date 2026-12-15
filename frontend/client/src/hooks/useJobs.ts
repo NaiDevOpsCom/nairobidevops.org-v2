@@ -44,8 +44,14 @@ export interface UseJobsResult {
   stats: JobsStats;
   facets: JobsFacets;
   sourceStatus: SourceStatus[];
-  /** True while a fetch is in flight or a search is waiting out its debounce */
+  /**
+   * True only when there is nothing to show yet (first load, or after a failure
+   * that left no saved results). Results stay on screen while they refresh, so
+   * this never blanks out a populated list.
+   */
   isLoading: boolean;
+  /** True while a request is in flight or a search is waiting out its debounce. */
+  isFetching: boolean;
   /** True when the API failed and there is nothing saved to show instead */
   isError: boolean;
   /** True when the API failed and `jobs` are saved results from the last 10 minutes */
@@ -80,14 +86,14 @@ export function useJobs(filters: JobFilters): UseJobsResult {
   const isWaitingForSearch = trimmedQ !== debouncedQ;
 
   const [data, setData] = useState<JobsResponse | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isFetching, setIsFetching] = useState(true);
   const [isError, setIsError] = useState(false);
   const [isStale, setIsStale] = useState(false);
   const [refetchToken, setRefetchToken] = useState(0);
 
   const queryString = useMemo(
     () => buildQueryString({ ...filters, q: debouncedQ }),
-    [filters, debouncedQ],
+    [filters, debouncedQ]
   );
 
   useEffect(() => {
@@ -102,7 +108,7 @@ export function useJobs(filters: JobFilters): UseJobsResult {
     // An abort we did not cause by timeout means a newer request replaced this one
     const isSuperseded = () => controller.signal.aborted && !timedOut;
 
-    setIsLoading(true);
+    setIsFetching(true);
 
     const run = async () => {
       try {
@@ -121,7 +127,7 @@ export function useJobs(filters: JobFilters): UseJobsResult {
         setIsError(saved === null);
       } finally {
         clearTimeout(timer);
-        if (!isSuperseded()) setIsLoading(false);
+        if (!isSuperseded()) setIsFetching(false);
       }
     };
     void run();
@@ -140,7 +146,11 @@ export function useJobs(filters: JobFilters): UseJobsResult {
     stats: data?.stats ?? EMPTY_STATS,
     facets: data?.facets ?? {},
     sourceStatus: data?.source_status ?? [],
-    isLoading: isLoading || isWaitingForSearch,
+    // Skeletons only when there is genuinely nothing to show yet. A background
+    // refetch (filter/pagination change, manual retry) keeps the current results
+    // on screen instead of flickering back to placeholders.
+    isLoading: (isFetching || isWaitingForSearch) && data === null,
+    isFetching: isFetching || isWaitingForSearch,
     isError,
     isStale,
     refetch: () => setRefetchToken((token) => token + 1),

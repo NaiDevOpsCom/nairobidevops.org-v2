@@ -30,7 +30,7 @@ export default defineConfig(({ mode }) => {
   const branch = process.env.GITHUB_BASE_REF || process.env.GITHUB_REF_NAME || "";
 
   const isHardenedBranch = ["production", "staging", "main", "pre-dev", "pre-staging"].includes(
-    branch,
+    branch
   );
   const isHardenedMode = ["production", "staging"].includes(mode);
   const hasBranchInfo = !!branch;

@@ -15,13 +15,13 @@ describe("formatSalary", () => {
 
   it("handles range, from, up to and period", () => {
     expect(
-      formatSalary({ ...base, salary_min: 1000, salary_max: 2000, salary_period: "monthly" }),
+      formatSalary({ ...base, salary_min: 1000, salary_max: 2000, salary_period: "monthly" })
     ).toBe("$1,000 – $2,000 / mo");
     expect(formatSalary({ ...base, salary_min: 90000, salary_period: "annual" })).toBe(
-      "From $90,000 / yr",
+      "From $90,000 / yr"
     );
     expect(formatSalary({ ...base, salary_max: 6000, salary_currency: "EUR" })).toBe(
-      "Up to €6,000",
+      "Up to €6,000"
     );
   });
 });
@@ -54,16 +54,14 @@ describe("isJobPath", () => {
     expect(isJobPath("/job/out/1")).toBe(true);
     expect(isJobPath("/job/senior-devops-engineer-1")).toBe(true);
   });
-  it("rejects absolute, protocol-relative, traversal and script URLs", () => {
-    for (const bad of [
-      "https://evil.example",
-      "//evil.example",
-      "/job/../admin",
-      "javascript:alert(1)",
-      "/jobs",
-      "",
-    ]) {
-      expect(isJobPath(bad), bad).toBe(false);
-    }
+  it.each([
+    "https://evil.example",
+    "//evil.example",
+    "/job/../admin",
+    "javascript:alert(1)",
+    "/jobs",
+    "",
+  ])("rejects %s", (bad) => {
+    expect(isJobPath(bad)).toBe(false);
   });
 });

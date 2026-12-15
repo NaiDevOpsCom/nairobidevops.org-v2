@@ -72,6 +72,10 @@ for backend setup.
     `http://127.0.0.1:8000`. Without a running backend, the jobs page shows
     saved results or its error state.
 
+    `VITE_API_URL` must be the **API root**, not the site root — the client
+    requests `${VITE_API_URL}/jobs`. Use `https://nairobidevops.org/job/api`,
+    not `https://nairobidevops.org/job` (that would call `/job/jobs`).
+
 ---
 
 ## Development Workflow
