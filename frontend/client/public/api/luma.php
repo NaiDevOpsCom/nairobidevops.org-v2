@@ -5,49 +5,51 @@
 
 require_once __DIR__ . '/api-middleware.php';
 
-const JSON_CONTENT_TYPE = 'application/json; charset=utf-8';
+const LUMA_CONTENT_TYPE = 'text/calendar; charset=utf-8';
 const CONTENT_TYPE_HEADER = 'Content-Type: ';
+const LUMA_CALENDAR_ID = 'cal-fFX28aaHRNQkThJ';
 
 $ctx = proxyRunMiddleware(['GET', 'OPTIONS', 'HEAD']);
 
 $base_url = 'https://api.luma.com';
-$path = isset($_GET['path']) ? (string)$_GET['path'] : '';
-$path = '/' . ltrim($path, '/');
+$rawPath = $_GET['path'] ?? '';
+if (!is_string($rawPath) || '/' . ltrim($rawPath, '/') !== '/ics/get') {
+    proxyJsonError('Invalid path', 400);
+}
+$path = '/ics/get';
 
-// SSRF mitigation: only allow known API path patterns (allowlist).
-// preg_match is used instead of fnmatch because fnmatch is treated as a
-// filename sink by Semgrep's tainted-filename rule and $path is tainted
-// user input. These regexes are the exact equivalent of the original globs.
-$allowedPathPatterns = [
-    '|^/api/v1/.*$|',
-    '|^/v1/.*$|',
-    '|^/calendar/.*$|',
-    '|^/events/.*$|',
-    '|^/users/.*$|',
-    '|^/auth/.*$|',
-    '|^/health$|',
-    '|^/status$|',
-];
+if (
+    !isset($_GET['entity'], $_GET['id'])
+    || $_GET['entity'] !== 'calendar'
+    || !is_string($_GET['id'])
+    || $_GET['id'] !== LUMA_CALENDAR_ID
+) {
+    proxyJsonError('Invalid query parameter', 400);
+}
 
-$pathAllowed = false;
-foreach ($allowedPathPatterns as $pattern) {
-    if (preg_match($pattern, $path)) {
-        $pathAllowed = true;
-        break;
+foreach (array_keys($_GET) as $key) {
+    if (!in_array($key, ['path', 'entity', 'id'], true)) {
+        proxyJsonError('Invalid query parameter', 400);
     }
 }
 
-// Reject path traversal sequences explicitly (defence in depth).
-if (!$pathAllowed || strpos($path, '..') !== false) {
-    proxyJsonError('Invalid path', 400);
-}
-
-$queryParams = $_GET;
-unset($queryParams['path']);
-$queryString = http_build_query($queryParams);
+$queryParams = ['entity' => 'calendar', 'id' => LUMA_CALENDAR_ID];
+$queryString = http_build_query($queryParams, '', '&', PHP_QUERY_RFC3986);
 $target_url = $base_url . $path;
 if ($queryString !== '') {
-    $target_url .= (strpos($path, '?') === false ? '?' : '&') . $queryString;
+    $target_url .= '?' . $queryString;
+}
+
+$targetUrlParts = parse_url($target_url);
+if (
+    !is_array($targetUrlParts)
+    || ($targetUrlParts['scheme'] ?? '') !== 'https'
+    || ($targetUrlParts['host'] ?? '') !== 'api.luma.com'
+    || isset($targetUrlParts['user'])
+    || isset($targetUrlParts['pass'])
+    || (($targetUrlParts['path'] ?? '') !== $path)
+) {
+    proxyJsonError('Invalid path', 400);
 }
 
 $authContext = $ctx['headersLower']['authorization'] ?? $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
@@ -75,7 +77,7 @@ function getLumaMetaCacheFile($cacheFile, $cacheRootDir) {
 
 if ($ctx['method'] === 'GET' && !$hasAuthorization) {
     $safeMetaFile = getLumaMetaCacheFile($cacheFile, $ctx['cacheRootDir']);
-    $cachedContentType = file_exists($safeMetaFile) ? file_get_contents($safeMetaFile) : JSON_CONTENT_TYPE;
+    $cachedContentType = file_exists($safeMetaFile) ? file_get_contents($safeMetaFile) : LUMA_CONTENT_TYPE;
     proxyServeCache($cacheFile, $cacheTTL, $cachedContentType);
 }
 
@@ -116,39 +118,29 @@ if (curl_errno($ch)) {
 }
 curl_close($ch);
 
-// Never relay arbitrary upstream output: the allowlisted Luma API paths
-// return JSON. Echoing raw upstream content risks cross-site scripting, so
-// validate the payload is well-formed JSON and re-encode it with HTML special
-// characters hex-escaped before emitting it to clients. This breaks the taint
-// flow from user-controlled input to the echo sink.
-$decodedResponse = json_decode($response, true);
-if (json_last_error() !== JSON_ERROR_NONE) {
-    error_log('Luma Proxy Error: invalid JSON from upstream');
-    proxyJsonError('Upstream returned invalid JSON', 502);
+if (
+    !is_string($response)
+    || !preg_match('/\ABEGIN:VCALENDAR(?:\r\n|\n)/', $response)
+    || !preg_match('/(?:\r\n|\n)END:VCALENDAR(?:\r\n|\n)?\z/', $response)
+) {
+    error_log('Luma Proxy Error: invalid calendar from upstream');
+    proxyJsonError('Upstream returned an invalid calendar', 502);
 }
-$safeResponse = json_encode($decodedResponse, PROXY_JSON_FLAGS);
+$safeResponse = $response;
 
 http_response_code($http_code);
-header(CONTENT_TYPE_HEADER . JSON_CONTENT_TYPE);
+header(CONTENT_TYPE_HEADER . LUMA_CONTENT_TYPE);
 header('X-Cache: ' . ($hasAuthorization ? 'BYPASS' : 'MISS'));
 header('X-Content-Type-Options: nosniff');
 
 if ($ctx['method'] === 'GET' && !$hasAuthorization && $http_code === 200) {
     proxyWriteCache($cacheFile, $safeResponse);
     $safeMetaFile = getLumaMetaCacheFile($cacheFile, $ctx['cacheRootDir']);
-    file_put_contents($safeMetaFile, JSON_CONTENT_TYPE);
+    file_put_contents($safeMetaFile, LUMA_CONTENT_TYPE);
 }
 
 if ($ctx['method'] !== 'HEAD') {
-    // The echoed payload is validated as well-formed JSON and re-encoded with
-    // PROXY_JSON_FLAGS (JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
-    // JSON_HEX_QUOT), which hex-escapes HTML-special characters. It is served
-    // with Content-Type: application/json and X-Content-Type-Options: nosniff,
-    // so clients receive JSON data, not HTML, and this echo carries no XSS
-    // vector. This echo is intentionally exempted from Semgrep's generic
-    // taint rule, which cannot distinguish a validated JSON API payload
-    // (hex-escaped via PROXY_JSON_FLAGS, served as application/json with
-    // X-Content-Type-Options: nosniff) from HTML.
-    // nosemgrep
+    // The response is a validated iCalendar document served with a non-HTML
+    // content type and nosniff, so browsers do not execute calendar fields.
     echo $safeResponse;
 }

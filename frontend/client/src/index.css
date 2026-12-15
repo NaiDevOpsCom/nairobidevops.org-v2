@@ -118,6 +118,24 @@ html {
   transform: scale(1.05);
 }
 
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .fade-in-up {
+    animation: none;
+  }
+
+  .hover-scale {
+    transition: none;
+  }
+
+  .hover-scale:hover {
+    transform: none;
+  }
+}
+
 /* ==========================
    Tailwind Custom Utilities (CSS Variables)
 ========================== */
@@ -154,9 +172,6 @@ html {
   }
   .bg-popover {
     background-color: var(--popover);
-  }
-  .ring-ring {
-    ring-color: var(--ring);
   }
   .bg-input {
     background-color: var(--input);

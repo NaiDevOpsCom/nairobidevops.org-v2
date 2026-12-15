@@ -39,10 +39,12 @@ const ChartContainer = React.forwardRef<
   }
 >(({ id, className, children, config, ...props }, ref) => {
   const uniqueId = React.useId();
-  const chartId = `chart-${id || uniqueId.replaceAll(/:/g, "")}`;
+  const chartIdSuffix = id !== undefined && id !== "" ? id : uniqueId.replaceAll(/:/g, "");
+  const chartId = `chart-${chartIdSuffix}`;
+  const contextValue = React.useMemo(() => ({ config }), [config]);
 
   return (
-    <ChartContext.Provider value={{ config }}>
+    <ChartContext.Provider value={contextValue}>
       <div
         data-chart={chartId}
         ref={ref}
@@ -61,7 +63,9 @@ const ChartContainer = React.forwardRef<
 ChartContainer.displayName = "Chart";
 
 const ChartStyle = React.memo(({ id, config }: { id: string; config: ChartConfig }) => {
-  const colorConfig = Object.entries(config).filter(([, config]) => config.theme || config.color);
+  const colorConfig = Object.entries(config).filter(([, config]) =>
+    Boolean(config.theme ?? config.color)
+  );
 
   if (!colorConfig.length) {
     return null;
@@ -69,7 +73,8 @@ const ChartStyle = React.memo(({ id, config }: { id: string; config: ChartConfig
 
   const cssVars = colorConfig
     .map(([key, itemConfig]) => {
-      const color = itemConfig.theme?.light || itemConfig.color;
+      const themeColor = itemConfig.theme?.light;
+      const color = themeColor !== undefined && themeColor !== "" ? themeColor : itemConfig.color;
       return color ? `  --color-${key}: ${color};` : null;
     })
     .filter(Boolean)
@@ -106,18 +111,15 @@ type TooltipContentProps = React.ComponentProps<"div"> & {
   active?: boolean;
   payload?: RechartsPayloadItem[];
   label?: unknown;
-  labelFormatter?:
-    ((label: unknown, payload?: RechartsPayloadItem[]) => React.ReactNode) | undefined;
+  labelFormatter?: (label: unknown, payload?: RechartsPayloadItem[]) => React.ReactNode;
   labelClassName?: string;
-  formatter?:
-    | ((
-        value: number | string | null,
-        name?: string,
-        item?: RechartsPayloadItem,
-        index?: number,
-        payload?: Record<string, unknown>
-      ) => React.ReactNode)
-    | undefined;
+  formatter?: (
+    value: number | string | null,
+    name?: string,
+    item?: RechartsPayloadItem,
+    index?: number,
+    payload?: Record<string, unknown>
+  ) => React.ReactNode;
   color?: string;
   hideLabel?: boolean;
   hideIndicator?: boolean;
@@ -160,11 +162,15 @@ const ChartTooltipContent = React.forwardRef<HTMLDivElement, TooltipContentProps
       }
 
       const [first] = payload as RechartsPayloadItem[];
-      const key = `${labelKey || first?.dataKey || first?.name || "value"}`;
+      const selectedLabelKey =
+        labelKey !== undefined && labelKey !== ""
+          ? labelKey
+          : (first?.dataKey ?? first?.name ?? "value");
+      const key = `${selectedLabelKey}`;
       const itemConfig = getPayloadConfigFromPayload(config, first, key);
       const value =
         !labelKey && typeof label === "string"
-          ? config[label as keyof typeof config]?.label || label
+          ? (config[label as keyof typeof config]?.label ?? label)
           : itemConfig?.label;
 
       if (labelFormatter) {
@@ -197,10 +203,16 @@ const ChartTooltipContent = React.forwardRef<HTMLDivElement, TooltipContentProps
         {!nestLabel ? tooltipLabel : null}
         <div className="grid gap-1.5">
           {(payload as RechartsPayloadItem[]).map((item: RechartsPayloadItem, index: number) => {
-            const key = `${nameKey || item.name || item.dataKey || "value"}`;
+            const selectedNameKey =
+              nameKey !== undefined && nameKey !== ""
+                ? nameKey
+                : (item.name ?? item.dataKey ?? "value");
+            const key = `${selectedNameKey}`;
             const itemConfig = getPayloadConfigFromPayload(config, item, key);
             const indicatorColor =
-              color || (item.payload as Record<string, unknown>)?.fill || item.color;
+              color !== undefined && color !== ""
+                ? color
+                : ((item.payload as Record<string, unknown>)?.fill ?? item.color);
 
             return (
               <div
@@ -247,7 +259,7 @@ const ChartTooltipContent = React.forwardRef<HTMLDivElement, TooltipContentProps
                       <div className="grid gap-1.5">
                         {nestLabel ? tooltipLabel : null}
                         <span className="text-muted-foreground">
-                          {itemConfig?.label || item.name}
+                          {itemConfig?.label ?? item.name}
                         </span>
                       </div>
                       {item.value !== undefined && item.value !== null && (
@@ -286,7 +298,9 @@ const ChartLegendContent = React.forwardRef<HTMLDivElement, LegendContentProps>(
         )}
       >
         {payload.map((item) => {
-          const key = `${nameKey || item.dataKey || "value"}`;
+          const selectedNameKey =
+            nameKey !== undefined && nameKey !== "" ? nameKey : (item.dataKey ?? "value");
+          const key = `${selectedNameKey}`;
           const itemConfig = getPayloadConfigFromPayload(config, item, key);
 
           return (
@@ -330,8 +344,12 @@ function getPayloadConfigFromPayload(
       ? payload.payload
       : undefined;
 
-  const configLabelKey = ((payload as Record<string, unknown>)[key] ||
-    (payloadPayload as Record<string, unknown>)?.[key]) as string;
+  const payloadConfigKey = (payload as Record<string, unknown>)[key];
+  const configLabelKey = (
+    payloadConfigKey !== undefined && payloadConfigKey !== null && payloadConfigKey !== ""
+      ? payloadConfigKey
+      : (payloadPayload as Record<string, unknown>)?.[key]
+  ) as string;
 
   if (configLabelKey in config) {
     return config[configLabelKey];
