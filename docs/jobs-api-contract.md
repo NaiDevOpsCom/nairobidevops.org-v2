@@ -1,0 +1,91 @@
+# Jobs API contract (v0.1)
+
+Shared spec for the Django API (Task Plan L11) and the React listing (L15). Until L11 lands,
+`backend/apps/catalog/stub_api.py` serves seed data that follows this contract exactly.
+
+Base path: `/job/api`. Same origin everywhere (Vite proxy locally, Apache on the server). JSON only.
+
+## `GET /job/api/jobs`
+
+### Query parameters
+
+| Param | Values | Notes |
+|---|---|---|
+| `q` | text, max 100 chars | Title, company and tags. Longer input is truncated |
+| `track` | csv of `core,security,software,data_ai,product,qa` | |
+| `role_type` | csv of role names | Frontend `RoleType` values |
+| `location_type` | csv of `africa_remote,africa_onsite,international_remote` | |
+| `eligibility` | csv of `africa_based,open_worldwide,unclear,restricted` | **Omitted = all except `restricted`.** `restricted` only when asked for |
+| `sort` | `newest` (default), `closing_soon`, `salary_desc` | |
+| `page` | integer, default 1 | Clamped to 1..200 |
+| `per_page` | integer, default 20 | Clamped to 1..50. Asking for 1000 returns 50 |
+
+Each csv accepts at most 10 values. An unknown enum value, an unknown `sort`, or a non-integer
+`page`/`per_page` returns **400** `{"error": "..."}`. Out-of-range numbers are clamped, not errors.
+Jobs with role `Uncategorised` are never returned.
+
+### Response 200
+
+```json
+{
+  "jobs": [ Job ],
+  "page": 1, "per_page": 20, "total": 42, "total_pages": 3,
+  "stats":   { "open_count": 120, "closing_this_week": 9, "last_synced_at": "2026-11-22T10:00:00+00:00" },
+  "facets":  { "track": {"core": 40}, "eligibility": {"africa_based": 30}, "location_type": {}, "role_type": {} },
+  "source_status": [ { "slug": "remotive", "name": "Remotive", "status": "ok", "last_success_at": "..." } ]
+}
+```
+
+- `stats` and `facets` describe **all publicly visible open jobs**, not the filtered result, so
+  counts stay stable while the user filters. `total` is the filtered count.
+- `stats.last_synced_at` is the newest complete successful run across sources. The client turns it
+  into "5h ago" at render time.
+- `source_status[].status` is `ok`, `degraded` or `down`. The page names any source that is not `ok`.
+- `total_pages` is 0 when `total` is 0.
+
+### Job
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | number | |
+| `slug` | string | |
+| `page_path` | string | `/job/<slug>`, the server-rendered page. A plain link, not a SPA route |
+| `apply_path` | string | `/job/out/<id>`, the tracked redirect. The only Apply target |
+| `is_affiliate` | boolean | Show "Affiliate link" beside Apply when true |
+| `title`, `company` | string | Plain text |
+| `role_type` | string | |
+| `track` | enum | |
+| `location_type` | enum or null | |
+| `location_detail` | string or null | |
+| `eligibility` | enum | |
+| `eligibility_evidence` | string or null | Matched phrase and field. Shown as a tooltip |
+| `verified` | boolean | Human badge, separate from `eligibility` |
+| `salary_min`, `salary_max` | number or null | Either may be null |
+| `salary_currency` | string or null | ISO code |
+| `salary_period` | `monthly`, `annual` or null | |
+| `tags` | string[] | |
+| `source` | string | Display name, e.g. `"Remotive"` |
+| `posted_at`, `closes_at` | ISO 8601 or null | |
+| `days_remaining` | number or null | Null when there is no close date |
+| `is_featured` | boolean | |
+
+Not in the list payload on purpose: `description`, `apply_url` (the redirect hides it), logos
+(initials avatars, because the CSP blocks remote images).
+
+### Failure behaviour (client side)
+
+- 5xx, network error, timeout (15 s) or a malformed envelope: the client shows the last good
+  response for the **same query** from the last 10 minutes under a "showing saved results"
+  banner. With none saved it shows the error state with a Retry button that really refetches.
+  A failure is never rendered as "no roles match".
+- Malformed individual jobs are dropped, never fatal.
+
+## `GET /job/out/<id>`
+
+Id only, never a URL. Responds 302 to the stored `http`/`https` apply URL, `no-store`; 404 if the
+id is unknown or the stored URL is not http(s). Never fetches the target.
+
+## Not built yet (L12 and later)
+
+`/job/<slug>` pages, `/job/api/stats`, `/job/health/freshness`, `experience_level` (no data source
+decided), `posted within` filter, `relevance` sort.

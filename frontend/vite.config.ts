@@ -30,7 +30,7 @@ export default defineConfig(({ mode }) => {
   const branch = process.env.GITHUB_BASE_REF || process.env.GITHUB_REF_NAME || "";
 
   const isHardenedBranch = ["production", "staging", "main", "pre-dev", "pre-staging"].includes(
-    branch
+    branch,
   );
   const isHardenedMode = ["production", "staging"].includes(mode);
   const hasBranchInfo = !!branch;
@@ -80,6 +80,16 @@ export default defineConfig(({ mode }) => {
         deny: ["**/.*"],
       },
       proxy: {
+        // Django backend (Task Plan L3). The key is a regex on purpose: a plain "/job"
+        // would also capture "/jobs", the React listing route.
+        // Django sees paths WITHOUT /job (as Passenger does on the server); the
+        // backend's FORCE_SCRIPT_NAME=/job puts the prefix back on URLs it generates.
+        "^/job(/|$)": {
+          target: "http://127.0.0.1:8000",
+          changeOrigin: false,
+          secure: false,
+          rewrite: (path) => path.replace(/^\/job/, ""),
+        },
         "/endpoints": {
           target: "http://localhost:8000",
           changeOrigin: false,

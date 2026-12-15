@@ -1,328 +1,148 @@
-// nairobidevops.org-v2/frontend/client/src/hooks/
+// frontend/client/src/hooks/useJobs.ts
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useEffect, useMemo, useState } from "react";
 
-// ── Types ─────────────────────────────────────────────────────────────────────
+import {
+  buildQueryString,
+  fetchJobs,
+  loadSavedResults,
+  saveResults,
+  type Job,
+  type JobFilters,
+  type JobsFacets,
+  type JobsResponse,
+  type JobsStats,
+  type SourceStatus,
+} from "@/lib/jobsApi";
 
-export type LocationType = "africa_remote" | "africa_onsite" | "international_remote";
-
-export type SortOption = "newest" | "closing_soon" | "salary_desc";
-
-export type JobSource = "remotive" | "weworkremotely";
-
-export type RoleType =
-  | "DevOps Engineer"
-  | "SRE"
-  | "Cloud Architect"
-  | "Platform Engineering"
-  | "Security"
-  | "Backend Engineer"
-  | "Frontend Engineer"
-  | "Sysadmin";
-
-export interface Job {
-  id: number;
-  title: string;
-  company: string;
-  company_logo_url: string | null;
-  role_type: RoleType | (string & {});
-  location_type: LocationType | null;
-  location_detail: string | null;
-  africa_friendly: boolean;
-  salary_min: number | null;
-  salary_max: number | null;
-  salary_currency: string;
-  salary_period: "monthly" | "annual" | null;
-  experience_level: "junior" | "mid" | "senior" | "lead" | "any" | null;
-  tags: string[];
-  apply_url: string;
-  affiliate_apply_url: string | null;
-  source: JobSource;
-  posted_at: string;
-  closes_at: string | null;
-  days_remaining: number | null;
-  is_featured: boolean;
-  description: string;
-}
-
-export interface JobFilters {
-  /** Full-text search across title, company, and description */
-  q: string;
-  /** One or more role types e.g. ['DevOps Engineer', 'SRE'] */
-  role_type: RoleType[];
-  /** One or more location types */
-  location_type: LocationType[];
-  /** When true, only Africa-friendly roles are returned */
-  africa_friendly: boolean;
-  /** Sort order for results */
-  sort: SortOption;
-  /** Current page number (1-indexed) */
-  page: number;
-  /** Results per page (max 50) */
-  per_page: number;
-}
-
-interface JobsApiResponse {
-  total: number;
-  page: number;
-  per_page: number;
-  total_pages: number;
-  last_updated: string | null;
-  jobs: Job[];
-}
-
-interface UseJobsResult {
-  /** Job listings for the current page */
-  jobs: Job[];
-  /** Total number of matching jobs (across all pages) */
-  total: number;
-  /** Current page number */
-  page: number;
-  /** Total number of pages */
-  totalPages: number;
-  /** ISO timestamp of the last sync run */
-  lastUpdated: string | null;
-  /** Human-readable "X hours ago" / "Just now" string derived at fetch time */
-  lastSync: string;
-  /** True while a fetch is in flight */
-  isLoading: boolean;
-  /** True if the API returned an error or is unreachable */
-  isError: boolean;
-  /** Navigate to a specific page */
-  setPage: (page: number) => void;
-  /** Re-run the current request without changing filters or page */
-  refetch: () => void;
-}
+// Re-exported so existing imports from "@/hooks/useJobs" keep working.
+export type {
+  Eligibility,
+  Job,
+  JobFilters,
+  LocationType,
+  RoleType,
+  SortOption,
+  Track,
+} from "@/lib/jobsApi";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-/** Milliseconds to wait after the last keystroke before firing a search request */
+/** Milliseconds to wait after the last keystroke before searching */
 const SEARCH_DEBOUNCE_MS = 300;
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
+/** A request slower than this is treated as a failure */
+const REQUEST_TIMEOUT_MS = 15_000;
 
-/**
- * Build the query string from the active filters.
- * Only appends params that have a non-empty value so the URL stays clean.
- */
-function buildQueryString(filters: JobFilters): string {
-  const params = new URLSearchParams();
+const EMPTY_STATS: JobsStats = { open_count: 0, closing_this_week: 0, last_synced_at: null };
 
-  if (filters.q.trim()) {
-    params.set("q", filters.q.trim());
-  }
-
-  if (filters.role_type.length > 0) {
-    params.set("role_type", filters.role_type.join(","));
-  }
-
-  if (filters.location_type.length > 0) {
-    params.set("location_type", filters.location_type.join(","));
-  }
-
-  if (filters.africa_friendly) {
-    params.set("africa_friendly", "1");
-  }
-
-  if (filters.sort !== "newest") {
-    // 'newest' is the API default — no need to send it
-    params.set("sort", filters.sort);
-  }
-
-  params.set("page", String(filters.page));
-  params.set("per_page", String(filters.per_page));
-
-  return params.toString();
+export interface UseJobsResult {
+  jobs: Job[];
+  total: number;
+  page: number;
+  totalPages: number;
+  stats: JobsStats;
+  facets: JobsFacets;
+  sourceStatus: SourceStatus[];
+  /** True while a fetch is in flight or a search is waiting out its debounce */
+  isLoading: boolean;
+  /** True when the API failed and there is nothing saved to show instead */
+  isError: boolean;
+  /** True when the API failed and `jobs` are saved results from the last 10 minutes */
+  isStale: boolean;
+  /** Re-run the current request. Always performs a real fetch. */
+  refetch: () => void;
 }
 
-// ── Hook ──────────────────────────────────────────────────────────────────────
+function useDebounced<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), delayMs);
+    return () => clearTimeout(timer);
+  }, [value, delayMs]);
+  return debounced;
+}
 
 /**
- * Fetches job listings from the PHP API with full filter, sort, and pagination support.
+ * Fetches job listings from the Django API (`/job/api/jobs`).
  *
- * Usage:
- * ```tsx
- * const { jobs, total, isLoading, isError, setPage } = useJobs(filters);
- * ```
- *
- * Behaviour:
- * - Search query (`q`) is debounced by 300 ms before fetching
- * - Any filter change other than `page` resets pagination back to page 1
- * - Stale responses are discarded — only the latest request updates state
- * - Returns `isError: true` if the API is unreachable or returns a non-OK status
+ * - `filters.page` is owned by the caller: change it through your filter state.
+ *   Callers reset it to 1 whenever another filter changes.
+ * - Only the search text is debounced; every other filter fetches immediately.
+ * - A newer request cancels the older one, so stale responses never land.
+ * - On a 5xx, network failure or timeout, the last good response for the *same*
+ *   query (kept for 10 minutes) is returned with `isStale: true`. Without one,
+ *   `isError` is true. A failure is never reported as an empty result.
  */
 export function useJobs(filters: JobFilters): UseJobsResult {
-  const [jobs, setJobs] = useState<Job[]>([]);
-  const [total, setTotal] = useState(0);
-  const [totalPages, setTotalPages] = useState(0);
-  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
-  const [lastSync, setLastSync] = useState<string>("—");
-  const [isLoading, setIsLoading] = useState(false);
+  const trimmedQ = filters.q.trim();
+  const debouncedQ = useDebounced(trimmedQ, SEARCH_DEBOUNCE_MS);
+  const isWaitingForSearch = trimmedQ !== debouncedQ;
+
+  const [data, setData] = useState<JobsResponse | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
   const [isError, setIsError] = useState(false);
-
-  // Internal page state — owned by the hook so setPage can trigger a re-fetch
-  const [currentPage, setCurrentPage] = useState<number>(filters.page);
-
-  // Sync internal page with the external filters.page only when that value
-  // changes. Depending on `currentPage` here would immediately undo setPage(),
-  // because the caller's filters.page stays on its old value.
-  useEffect(() => {
-    setCurrentPage(filters.page);
-  }, [filters.page]);
-
-  // Incremented by refetch() to force the fetch effect to re-run
+  const [isStale, setIsStale] = useState(false);
   const [refetchToken, setRefetchToken] = useState(0);
 
-  // Debounced search term — updated after SEARCH_DEBOUNCE_MS of silence
-  const [debouncedQ, setDebouncedQ] = useState(filters.q);
-
-  // Track previous filter key / debounced search to reset page during render
-  // (avoids the double fetch that effects firing in sequence would cause).
-  const prevFilterKeyRef = useRef<string | null>(null);
-  const prevDebouncedQRef = useRef<string | null>(null);
-
-  const filterKey = JSON.stringify({
-    role_type: filters.role_type,
-    location_type: filters.location_type,
-    africa_friendly: filters.africa_friendly,
-    sort: filters.sort,
-    per_page: filters.per_page,
-  });
-  if (prevFilterKeyRef.current !== null && prevFilterKeyRef.current !== filterKey) {
-    setCurrentPage(1);
-  }
-  prevFilterKeyRef.current = filterKey;
-
-  if (prevDebouncedQRef.current !== null && prevDebouncedQRef.current !== debouncedQ) {
-    setCurrentPage(1);
-  }
-  prevDebouncedQRef.current = debouncedQ;
-
-  // ── Debounce the search query ───────────────────────────────────────────────
+  const queryString = useMemo(
+    () => buildQueryString({ ...filters, q: debouncedQ }),
+    [filters, debouncedQ],
+  );
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedQ(filters.q);
-    }, SEARCH_DEBOUNCE_MS);
+    if (isWaitingForSearch) return;
 
-    return () => clearTimeout(timer);
-  }, [filters.q]);
-
-  // ── Fetch ───────────────────────────────────────────────────────────────────
-
-  useEffect(() => {
-    // AbortController lets us cancel a stale in-flight request when a new
-    // one starts — prevents race conditions and out-of-order state updates
     const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, REQUEST_TIMEOUT_MS);
+    // An abort we did not cause by timeout means a newer request replaced this one
+    const isSuperseded = () => controller.signal.aborted && !timedOut;
 
-    const fetchJobs = async () => {
-      setIsLoading(true);
-      setIsError(false);
+    setIsLoading(true);
 
-      const activeFilters: JobFilters = {
-        ...filters,
-        q: debouncedQ,
-        page: currentPage,
-      };
-
-      const queryString = buildQueryString(activeFilters);
-      const apiBase = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
-      const url = `${apiBase}/?action=jobs&${queryString}`;
-
-      // Track whether this abort came from our own timeout. An abort caused by
-      // effect cleanup or a newer request is expected and should stay silent,
-      // but a timeout must surface as an error or the loading state never ends.
-      let timedOut = false;
-      const timeout = setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, 15000);
-
+    const run = async () => {
       try {
-        const response = await fetch(url, { signal: controller.signal });
-
-        if (!response.ok) {
-          throw new Error(`API returned ${response.status}`);
-        }
-
-        const data: JobsApiResponse = await response.json();
-
-        if (!Array.isArray(data?.jobs)) {
-          throw new Error("API response missing jobs array");
-        }
-
-        setJobs(data.jobs);
-        setTotal(Number.isFinite(data.total) ? data.total : 0);
-        setTotalPages(Number.isFinite(data.total_pages) ? data.total_pages : 0);
-        setLastUpdated(typeof data.last_updated === "string" ? data.last_updated : null);
-
-        // Compute the human-readable age here (inside an effect) so that
-        // the component never needs to call Date.now() during render.
-        if (typeof data.last_updated === "string" && data.last_updated) {
-          const fetchedAt = Date.now();
-          const hours = Math.floor((fetchedAt - Date.parse(data.last_updated)) / (1000 * 60 * 60));
-          setLastSync(hours < 1 ? "Just now" : `${hours}h ago`);
-        } else {
-          setLastSync("—");
-        }
-
-        clearTimeout(timeout);
-        setIsLoading(false);
+        const result = await fetchJobs(queryString, controller.signal);
+        if (isSuperseded()) return;
+        setData(result);
+        setIsError(false);
+        setIsStale(false);
+        saveResults(queryString, result);
       } catch (err) {
-        clearTimeout(timeout);
-        // Ignore AbortError — it's expected when a newer request or unmount
-        // cancels this one. A timeout abort is not expected, so fall through.
-        if (!timedOut && err instanceof Error && err.name === "AbortError") return;
-
+        if (isSuperseded()) return;
         console.error("[useJobs] fetch failed:", err);
-        setIsError(true);
-        setJobs([]);
-        setTotal(0);
-        setTotalPages(0);
-        setIsLoading(false);
+        const saved = loadSavedResults(queryString);
+        setData(saved);
+        setIsStale(saved !== null);
+        setIsError(saved === null);
+      } finally {
+        clearTimeout(timer);
+        if (!isSuperseded()) setIsLoading(false);
       }
     };
+    void run();
 
-    // fetchJobs catches every outcome internally, so the promise cannot
-    // reject. `void` makes the deliberate non-await explicit.
-    void fetchJobs();
-
-    // Cancel the in-flight request when the effect re-runs or the component unmounts
-    return () => controller.abort();
-  }, [
-    debouncedQ,
-    filters.role_type,
-    filters.location_type,
-    filters.africa_friendly,
-    filters.sort,
-    filters.per_page,
-    currentPage,
-    refetchToken,
-  ]);
-
-  // ── Public page setter ──────────────────────────────────────────────────────
-
-  const setPage = useCallback((page: number) => {
-    setCurrentPage(page);
-  }, []);
-
-  // Re-run the current request (used by the error-state Retry button)
-  const refetch = useCallback(() => {
-    setRefetchToken((token) => token + 1);
-  }, []);
-
-  // ── Return ──────────────────────────────────────────────────────────────────
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [queryString, isWaitingForSearch, refetchToken]);
 
   return {
-    jobs,
-    total,
-    page: currentPage,
-    totalPages,
-    lastUpdated,
-    lastSync,
-    isLoading,
+    jobs: data?.jobs ?? [],
+    total: data?.total ?? 0,
+    page: data?.page ?? filters.page,
+    totalPages: data?.total_pages ?? 0,
+    stats: data?.stats ?? EMPTY_STATS,
+    facets: data?.facets ?? {},
+    sourceStatus: data?.source_status ?? [],
+    isLoading: isLoading || isWaitingForSearch,
     isError,
-    setPage,
-    refetch,
+    isStale,
+    refetch: () => setRefetchToken((token) => token + 1),
   };
 }
