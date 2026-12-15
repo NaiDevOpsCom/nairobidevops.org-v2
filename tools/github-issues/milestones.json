@@ -1,0 +1,10 @@
+[
+  {"title": "Phase S: Server baseline",         "description": "DNS sign-off, certificate, mail, backups, monitoring, cleanup. Must finish before the first deploy."},
+  {"title": "Phase L: Local build",             "description": "Backend built and tested locally: pipeline, API, pages, admin, frontend rewrite. Ends at the local gate."},
+  {"title": "Phase 1: First deploy to staging", "description": "Deploy workflow with rollback, first real syncs, 100 jobs reviewed, first restore test, failure drills."},
+  {"title": "Phase 2: Public surface",          "description": "Consent-gated analytics, previews and SEO, frontend on the Django API, compliance details."},
+  {"title": "Phase 3: Telegram",                "description": "Daily digest and weekly roundup with retries, staging bot and test group."},
+  {"title": "Phase 4: Submissions and launch",  "description": "Employer submissions live, first ATS sources, load test, production cutover, PHP fully retired."},
+  {"title": "Phase 5: Growth",                  "description": "Analytics page, moderators, more sources, Playwright bundles, proxy rollout, hardening, recurring operations."},
+  {"title": "Phase 6: Monetisation",            "description": "Featured slots, payments, employer portal, employer affiliate."}
+]

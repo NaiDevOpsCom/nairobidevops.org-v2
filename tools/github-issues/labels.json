@@ -1,0 +1,32 @@
+[
+  {"name": "type: feature",   "color": "1D76DB", "description": "A capability from the PRD"},
+  {"name": "type: task",      "color": "C5DEF5", "description": "Engineering or operations work item"},
+  {"name": "type: decision",  "color": "D4C5F9", "description": "A decision is needed before dependent work can start"},
+  {"name": "type: bug",       "color": "D73A4A", "description": "Something is wrong"},
+  {"name": "type: chore",     "color": "EDEDED", "description": "Maintenance with no user-visible change"},
+
+  {"name": "area: backend",       "color": "0E8A16", "description": "Django backend"},
+  {"name": "area: frontend",      "color": "5319E7", "description": "React frontend"},
+  {"name": "area: infra",         "color": "FBCA04", "description": "Hosting, DNS, TLS, backups"},
+  {"name": "area: security",      "color": "B60205", "description": "Security controls and hardening"},
+  {"name": "area: privacy",       "color": "8250DF", "description": "Consent, personal data, Kenya Data Protection Act"},
+  {"name": "area: data",          "color": "006B75", "description": "Schema, pipeline, classification, eligibility"},
+  {"name": "area: testing",       "color": "BFD4F2", "description": "Tests, fixtures, drills"},
+  {"name": "area: docs",          "color": "0075CA", "description": "Documentation and runbooks"},
+  {"name": "area: monitoring",    "color": "E99695", "description": "Heartbeats, uptime, alerts"},
+  {"name": "area: notifications", "color": "BFDADC", "description": "Telegram digest and roundup"},
+  {"name": "area: email",         "color": "F9A8D4", "description": "SES, outbox, deliverability"},
+  {"name": "area: seo",           "color": "0FA0CE", "description": "Job pages, JSON-LD, sitemap, previews"},
+  {"name": "area: ci-cd",         "color": "7057FF", "description": "GitHub Actions, deploys, quality gates"},
+  {"name": "area: a11y",          "color": "2DA44E", "description": "Accessibility and responsive behaviour"},
+
+  {"name": "priority: critical", "color": "B60205", "description": "Do first. Outage or hard deadline risk"},
+  {"name": "priority: high",     "color": "D93F0B", "description": "Needed for the next milestone gate"},
+  {"name": "priority: medium",   "color": "FBCA04", "description": "Planned work"},
+  {"name": "priority: low",      "color": "C2E0C6", "description": "Nice to have or later"},
+
+  {"name": "status: blocked",     "color": "5C5C5C", "description": "Waiting on another open issue (added automatically)"},
+  {"name": "status: needs-input", "color": "D876E3", "description": "Waiting on information from the maintainer"},
+  {"name": "needs: maintainer",   "color": "F9D0C4", "description": "Only the maintainer can do this (accounts, server, dashboards)"},
+  {"name": "deadline",            "color": "E11D21", "description": "Has a hard external date"}
+]
