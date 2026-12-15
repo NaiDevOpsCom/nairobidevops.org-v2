@@ -1,8 +1,8 @@
 # Nairobi DevOps Community
 
-A modern, responsive web application for the Nairobi DevOps Community. Built with React, TypeScript, Vite, and Tailwind CSS.
+A modern, responsive web application for the Nairobi DevOps Community. Built with React, TypeScript, Vite, and Tailwind CSS, with a Django jobs backend in `backend/`.
 
-> **Backend status:** the previous PHP API (`backend/`) has been intentionally removed and is being rewritten in a different language. The frontend builds and runs independently; pages that consume the API (the jobs board) display a graceful "temporarily unavailable" state until the new backend is deployed.
+> **Backend status:** `backend/` contains the Django jobs backend scaffold (Task Plan v3.1 steps L1–L6): settings, `/job` mount parity, models and migrations, the role classifier, and eligibility rules. Collectors, the ingest pipeline, the real public API, and the job pages are not implemented yet (L4a and L7 onwards). The public jobs endpoints are a temporary local-only stub serving fixed seed data.
 
 ---
 
@@ -10,7 +10,7 @@ A modern, responsive web application for the Nairobi DevOps Community. Built wit
 
 - [Project Overview](#project-overview)
 - [Frontend](#frontend)
-- [Backend Status](#backend-status)
+- [Backend](#backend)
 - [Documentation](#documentation)
 - [Development Setup](#development-setup)
 - [Available Commands](#available-commands)
@@ -27,7 +27,7 @@ A modern, responsive web application for the Nairobi DevOps Community. Built wit
 This platform empowers developers, automation experts, and tech enthusiasts to learn, network, and advance DevOps practices in Kenya's technology ecosystem. It features event management, community resources, job board, and collaborative tools.
 
 - **`frontend/`** — React + TypeScript SPA (Vite, Tailwind CSS, Radix UI, Wouter)
-- **`backend/`** — reserved for the rewritten jobs API (not present yet)
+- **`backend/`** — Django 5.2 jobs backend on MySQL 8 (in progress; see [Backend](#backend))
 
 ---
 
@@ -36,7 +36,7 @@ This platform empowers developers, automation experts, and tech enthusiasts to l
 - **Framework**: React 19 with TypeScript
 - **Build Tool**: Vite 8
 - **Styling**: Tailwind CSS 4, Radix UI primitives
-- **Routing**: Wouter (lightweight hash-based)
+- **Routing**: Wouter
 - **Data Fetching**: TanStack React Query
 - **Animation**: Motion (Framer Motion)
 
@@ -58,15 +58,17 @@ Key directories:
 
 ---
 
-## Backend Status
+## Backend
 
-The `backend/` directory has been removed and will be recreated when the rewritten API lands.
+The `backend/` directory contains the Django jobs backend scaffold. See [`backend/README.md`](./backend/README.md) for the full setup, architecture, model, and quality-gate details.
 
-- **Jobs board**: reads from `VITE_API_URL`. When the API is unreachable, `useJobs` sets an error state and the jobs page renders a "Job listings temporarily unavailable" alert with a **Retry** button.
-- **Production / staging**: `.env.production` and `.env.staging` point `VITE_API_URL` at the deployed jobs API.
-- **Local development**: without `VITE_API_URL`, the frontend falls back to `http://localhost:8000`. Set the variable in `frontend/client/.env.local` once the new backend is running.
-- **Cloudinary and Luma**: these use the PHP proxies in `frontend/client/public/api/`, which are part of the frontend deploy and are **not** affected by the `backend/` removal.
-- **CI/CD**: the backend deploy workflows are kept for reference but have been deactivated (no automatic `push` trigger). Re-enable them when the rewritten backend is ready.
+- **Stack**: Python 3.12, Django 5.2, MySQL 8.0 (`utf8mb4`, strict mode), PyMySQL
+- **Implemented**: settings for `local`/`staging`/`production`, `/job` mount parity, models and migrations, role classifier, eligibility rules, `MonitoredCommand` utilities, `/job/health` endpoint
+- **Not yet implemented**: collectors, ingest pipeline, real public jobs API, job pages (L4a, L7 onwards)
+- **Temporary jobs API stub**: `apps/catalog/stub_api.py` serves fixed seed data matching [`docs/jobs-api-contract.md`](./docs/jobs-api-contract.md) so the frontend can be developed before the real API exists. It is enabled in local settings only (`JOBS_API_STUB_ENABLED=true`) and is off by default in staging and production. It will be deleted when L11 replaces it with the database-backed API.
+- **Jobs board**: reads the jobs API through `VITE_API_URL`, defaulting to the same-origin `/job/api` path. Locally, the Vite dev server proxies `/job` to Django at `http://127.0.0.1:8000`. When the API is unreachable, the jobs page shows saved results or an error state with a **Retry** button.
+- **Cloudinary and Luma**: these use the PHP proxies in `frontend/client/public/api/`, which are part of the frontend deploy and are independent of the Django backend.
+- **CI/CD**: `.github/workflows/project-checks.yml` runs the root/frontend checks and the backend gate (with MySQL 8) on pull requests and pushes to `main` and `pre-staging`, plus `workflow_dispatch`. The backend deploy workflows (`deploy-backend-prod.yml`, `deploy-backend-staging.yml`) remain deactivated (`workflow_dispatch` only) until the backend is ready for deployment.
 
 ---
 
@@ -74,21 +76,22 @@ The `backend/` directory has been removed and will be recreated when the rewritt
 
 Most project documentation is located in the root-level [`docs/`](./docs/) directory.
 
-| Document                                                                              | Description                                      |
-| ------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| [Contributing Guide](./docs/CONTRIBUTING.md)                                          | Development workflow, branching, PR process      |
-| [Security Headers](./docs/frontend/SECURITY-HEADERS.md)                               | Single-source-of-truth for HTTP security headers |
-| [Deployment Guide](./docs/frontend/DEPLOYMENT-GUIDE.md)                               | cPanel deployment (staging/production)           |
-| [Deployment (CI/CD)](./docs/frontend/deployment.md)                                   | GitHub Actions, atomic releases, rollback        |
-| [Sitemap Guide](./docs/frontend/SITEMAP-GUIDE.md)                                     | Sitemap & robots.txt automation                  |
-| [Cloudinary Integration](./docs/frontend/cloudinary-implementation.md)                | Image proxy architecture                         |
-| [Security Overview](./docs/frontend/security/README.md)                               | Security architecture index                      |
-| [Browser Security Headers](./docs/frontend/security/browser-security-headers.md)      | HTTP header details                              |
-| [Content Security Policy](./docs/frontend/security/content-security-policy.md)        | CSP configuration                                |
-| [Supply Chain Security](./docs/frontend/security/dependency-supply-chain-security.md) | Dependabot & deps                                |
-| [Safe Redirection](./docs/frontend/security/safe-redirection.md)                      | Open redirect prevention                         |
-| [Error Handling](./docs/frontend/security/error-handling.md)                          | Error boundaries & source maps                   |
-| [Content Guide](./frontend/CONTENT_GUIDE.md)                                          | Data file conventions for frontend content       |
+| Document                                                                              | Description                                       |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| [Backend README](./backend/README.md)                                                 | Django backend setup, rules, models, quality gate |
+| [Contributing Guide](./docs/CONTRIBUTING.md)                                          | Development workflow, branching, PR process       |
+| [Security Headers](./docs/frontend/SECURITY-HEADERS.md)                               | Single-source-of-truth for HTTP security headers  |
+| [Deployment Guide](./docs/frontend/DEPLOYMENT-GUIDE.md)                               | cPanel deployment (staging/production)            |
+| [Deployment (CI/CD)](./docs/frontend/deployment.md)                                   | GitHub Actions, atomic releases, rollback         |
+| [Sitemap Guide](./docs/frontend/SITEMAP-GUIDE.md)                                     | Sitemap & robots.txt automation                   |
+| [Cloudinary Integration](./docs/frontend/cloudinary-implementation.md)                | Image proxy architecture                          |
+| [Security Overview](./docs/frontend/security/README.md)                               | Security architecture index                       |
+| [Browser Security Headers](./docs/frontend/security/browser-security-headers.md)      | HTTP header details                               |
+| [Content Security Policy](./docs/frontend/security/content-security-policy.md)        | CSP configuration                                 |
+| [Supply Chain Security](./docs/frontend/security/dependency-supply-chain-security.md) | Dependabot & deps                                 |
+| [Safe Redirection](./docs/frontend/security/safe-redirection.md)                      | Open redirect prevention                          |
+| [Error Handling](./docs/frontend/security/error-handling.md)                          | Error boundaries & source maps                    |
+| [Content Guide](./frontend/CONTENT_GUIDE.md)                                          | Data file conventions for frontend content        |
 
 ---
 
@@ -96,9 +99,10 @@ Most project documentation is located in the root-level [`docs/`](./docs/) direc
 
 ### Prerequisites
 
-- Node.js (`^22.22.2 || ^24.15.0 || >=26.0.0`) and npm
+- **Node.js** (`^22.22.2 || ^24.15.0 || >=26.0.0`) and **npm** for the frontend
+- **Python 3.12**, **MySQL 8.0.x**, and **make** (optional) for the backend
 
-A backend runtime is not required to work on the frontend. Jobs-related pages will show their error state until the new API is available.
+The frontend does not require the backend to build or run. Jobs-related pages show saved results or their error state until the jobs API is available.
 
 ### Frontend Setup
 
@@ -110,14 +114,25 @@ npm run dev
 
 The frontend dev server runs at `http://localhost:5173`.
 
-### Jobs API (optional, local)
-
-Once the rewritten backend is running locally, point the frontend at it:
+### Backend Setup
 
 ```bash
-# frontend/client/.env.local
-VITE_API_URL=http://localhost:8000
+cd backend
+cp .env.example .env.local          # then set DJANGO_SECRET_KEY, DB_PASSWORD, ADMIN_PATH
+make install                        # creates .venv and installs hash-pinned deps
+.venv/bin/python manage.py migrate
+.venv/bin/python manage.py check_setup
+make run                            # serves Django at http://127.0.0.1:8000
 ```
+
+The Vite config proxies `/job` to `http://127.0.0.1:8000`, so the frontend can call the local Django stub API at `/job/api/jobs`. See [`backend/README.md`](./backend/README.md) for database creation, the test database grant, and more detail.
+
+### Jobs API (optional, local)
+
+With Django running locally, the frontend uses the default same-origin `/job/api`
+base, and the Vite dev server proxies `/job` to Django. No override is needed.
+Set `VITE_API_URL` in `frontend/client/.env.local` only when the API is served
+from a different origin; it is used as the base, and `/jobs` is appended to it.
 
 ---
 
@@ -145,9 +160,25 @@ VITE_API_URL=http://localhost:8000
 | `npm run sitemap:validate`  | Validate sitemap and robots.txt                      |
 | `npm run security:generate` | Generate `.htaccess` from policy                     |
 
+### Backend (`backend/`)
+
+| Command            | Description                                                   |
+| ------------------ | ------------------------------------------------------------- |
+| `make install`     | Create `.venv` and install hash-pinned dependencies           |
+| `make run`         | Start Django on `http://127.0.0.1:8000`                       |
+| `make migrate`     | Apply database migrations                                     |
+| `make check-setup` | Verify MySQL strict mode and utf8mb4                          |
+| `make test`        | Run pytest (needs MySQL 8)                                    |
+| `make lint`        | Run Ruff lint and format checks                               |
+| `make typecheck`   | Run mypy                                                      |
+| `make gate`        | Run all quality gates (lint, typecheck, tests, checks, audit) |
+| `make compile`     | Regenerate lockfiles from `requirements*.in`                  |
+
 ---
 
 ## Testing
+
+### Frontend
 
 Tests use **Vitest**. Run from the `frontend/` directory:
 
@@ -158,9 +189,19 @@ npm run test:coverage   # With coverage report
 npm run test:ui         # Vitest UI dashboard
 ```
 
+### Backend
+
+Tests use **pytest** against MySQL 8. Set the `DB_*` variables and run from `backend/`:
+
+```bash
+make test               # Full suite
+```
+
 ---
 
 ## Code Quality
+
+### Frontend
 
 - **ESLint** — configured in `frontend/eslint.config.js`
 - **Prettier** — configured in `frontend/.prettierrc`
@@ -172,11 +213,25 @@ Run all checks together:
 cd frontend && npm run check
 ```
 
+### Backend
+
+Run from `backend/`:
+
+```bash
+make gate
+```
+
+This runs Ruff lint and format checks, mypy (strict), pytest, Django system checks, migration drift and expand-only checks, `pip check`, and `pip-audit`.
+
+A production-settings deploy check needs a real secret key. Three warnings are expected and deliberate until their rollout stages: `W005` (HSTS include-subdomains), `W021` (HSTS preload), and `W008` (SSL redirect, left to Apache/Cloudflare until Passenger behavior is confirmed). See [`backend/README.md`](./backend/README.md) for details.
+
 ---
 
 ## CI/CD
 
-The project uses GitHub Actions for deployment. See the [Deployment Guide](./docs/frontend/DEPLOYMENT-GUIDE.md) and [deployment documentation](./docs/frontend/deployment.md) for workflow details.
+The project uses GitHub Actions for checks and deployment. `.github/workflows/project-checks.yml` runs root/frontend checks and the backend gate on pull requests and pushes to `main` and `pre-staging`, and can be started manually with `workflow_dispatch`.
+
+See the [Deployment Guide](./docs/frontend/DEPLOYMENT-GUIDE.md) and [deployment documentation](./docs/frontend/deployment.md) for frontend workflow details.
 
 **Deployment environments:**
 
@@ -190,7 +245,7 @@ The project uses GitHub Actions for deployment. See the [Deployment Guide](./doc
 - IP-based rate limiting and origin validation
 - Auto-generated security headers from `security-policy.json`
 
-> Backend deploy workflows (`deploy-backend-prod.yml`, `deploy-backend-staging.yml`) are retained but deactivated until the rewritten backend lands.
+> Backend deploy workflows (`deploy-backend-prod.yml`, `deploy-backend-staging.yml`) are retained but deactivated (`workflow_dispatch` only) until the backend is ready for deployment.
 
 ---
 

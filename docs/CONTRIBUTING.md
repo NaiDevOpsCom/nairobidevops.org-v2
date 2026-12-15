@@ -33,6 +33,7 @@ This is an internal project. Contributors are typically invited team members, bu
     git clone https://github.com/NaiDevOpsCom/nairobidevops.org-v2.git
     cd nairobidevops.org-v2
     ```
+
 4.  Work on your local clone following this guide.
 5.  Open Pull Requests (PRs) back to the main repository.
 
@@ -42,10 +43,11 @@ This is an internal project. Contributors are typically invited team members, bu
 
 Before you begin, ensure you have the following installed:
 
-- **Node.js** (`^22.22.2 || ^24.15.0 || >=26.0.0`) and **npm**
+- **Node.js** (`^22.22.2 || ^24.15.0 || >=26.0.0`) and **npm** for the frontend
+- **Python 3.12**, **MySQL 8.0.x**, and **make** (optional) for the backend jobs service
 
-A backend runtime is not required. The previous PHP API has been removed and is
-being rewritten in a different language — see [Backend](#backend).
+The frontend does not require the backend to build or run. See [Backend](#backend)
+for backend setup.
 
 ### Frontend Setup
 
@@ -64,9 +66,11 @@ being rewritten in a different language — see [Backend](#backend).
 
     The application will be available at `http://localhost:5173`.
 
-    Jobs-related pages call the API at `VITE_API_URL` (set it in
-    `frontend/client/.env.local`). Until the rewritten backend is running, they
-    display their "temporarily unavailable" error state instead of data.
+    Jobs-related pages call the jobs API via `VITE_API_URL` (set it in
+    `frontend/client/.env.local`), defaulting to the same-origin `/job/api`
+    path. Locally, the Vite dev server proxies `/job` to Django on
+    `http://127.0.0.1:8000`. Without a running backend, the jobs page shows
+    saved results or its error state.
 
 ---
 
@@ -172,14 +176,18 @@ cd frontend && npm run check
 
 ### Backend
 
-The `backend/` directory is intentionally empty while the API is rewritten. Its
-code-quality and test commands will be documented here once the new stack lands.
-Until then, the frontend is the only part of the repository you need to build and
-test locally.
+The `backend/` directory contains the Django jobs service (Task Plan v3.1 L1–L6).
+See [`backend/README.md`](../backend/README.md) for setup, models, and rules.
+
+- **Ruff**: `make lint` from `backend/` checks lint and formatting.
+- **mypy**: `make typecheck` runs strict type checking.
+- **Quality gate**: `make gate` runs lint, typecheck, pytest against MySQL 8,
+  Django checks, migration checks, `pip check`, and `pip-audit`.
 
 ### Testing
 
 - **Frontend (Vitest)**: Run `npm run test` from `frontend/` for unit and integration tests.
+- **Backend (pytest)**: Configure the `DB_*` variables and run `make test` from `backend/`.
 
 ### Commit Message Convention
 

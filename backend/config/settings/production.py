@@ -12,8 +12,10 @@ DEBUG = False
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 SECURE_HSTS_SECONDS = int(env_str("SECURE_HSTS_SECONDS", "300"))  # stage: 300, 1 week, 1 year
-SECURE_HSTS_INCLUDE_SUBDOMAINS = False  # enable only once every subdomain is stable
-SECURE_HSTS_PRELOAD = False
+# Both stay off until every subdomain is confirmed HTTPS-only. Enable them per
+# environment with these variables instead of editing code for the rollout.
+SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool("SECURE_HSTS_INCLUDE_SUBDOMAINS", False)
+SECURE_HSTS_PRELOAD = env_bool("SECURE_HSTS_PRELOAD", False)
 
 # Do NOT set SECURE_PROXY_SSL_HEADER until we have confirmed what Passenger
 # forwards (Unverified, Task Plan L2): a wrong value causes redirect loops.

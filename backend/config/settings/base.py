@@ -38,6 +38,10 @@ ADMIN_PATH = env_str("ADMIN_PATH", "admin-change-me").strip("/")
 
 RELEASE = env_str("RELEASE", "local")
 
+# TEMPORARY (L11/L12): the seed-data job API is a development aid. It is on in
+# local settings only; staging and production must opt in explicitly.
+JOBS_API_STUB_ENABLED = env_bool("JOBS_API_STUB_ENABLED", False)
+
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",
