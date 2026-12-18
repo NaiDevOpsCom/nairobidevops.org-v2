@@ -72,7 +72,8 @@ class FakeGh(ci.Gh):
         for number, item in self.issues.items():
             match = ci.MARKER_RE.search(item["body"])
             if match:
-                found[match.group(1)] = {"number": number, "body": item["body"], "state": item["state"]}
+                found[match.group(1)] = {"number": number, "body": item["body"], "state": item["state"],
+                                         "labels": [{"name": name} for name in item["labels"]]}
         return found
 
     def create_issue(self, issue: ci.Issue, body: str, labels: list[str]) -> int:
@@ -82,8 +83,11 @@ class FakeGh(ci.Gh):
         self.calls.append(f"create {issue.key}")
         return number
 
-    def edit_issue(self, number: int, issue: ci.Issue, body: str, labels: list[str]) -> None:
+    def edit_issue(self, number: int, issue: ci.Issue, body: str, labels: list[str],
+                   remove_labels: list[str] | None = None) -> None:
         self.issues[number]["body"] = body
+        kept = [name for name in self.issues[number]["labels"] if name not in (remove_labels or [])]
+        self.issues[number]["labels"] = kept + [name for name in labels if name not in kept]
         self.calls.append(f"edit {issue.key}")
 
     def close_issue(self, number: int) -> None:
@@ -168,6 +172,16 @@ def test_update_refreshes_existing_issues_without_duplicating() -> None:
     stats = ci.run(gh, changed, LABELS, MILESTONES, update=True, out=lambda *_: None)
     assert stats["updated"] == 3 and stats["created"] == 0 and len(gh.issues) == 3
     assert "updated." in gh.issues[101]["body"]
+
+
+def test_update_removes_labels_that_are_no_longer_on_the_issue() -> None:
+    gh = FakeGh()
+    ci.run(gh, ci.parse_text(SAMPLE), LABELS, MILESTONES, out=lambda *_: None)
+    assert "area: infra" in gh.issues[100]["labels"]
+    changed = ci.parse_text(SAMPLE.replace("type: task, area: infra", "type: task, area: docs"))
+    ci.run(gh, changed, LABELS, MILESTONES, update=True, out=lambda *_: None)
+    assert "area: infra" not in gh.issues[100]["labels"]
+    assert "area: docs" in gh.issues[100]["labels"]
 
 
 def test_dry_run_makes_no_calls() -> None:
@@ -325,3 +339,57 @@ def test_rate_limit_is_retried_but_other_errors_are_not(monkeypatch: pytest.Monk
     monkeypatch.setattr(ci.subprocess, "run", lambda *a, **k: Proc(1, "HTTP 404: Not Found"))
     with pytest.raises(RuntimeError, match="404"):
         ci.Gh("o/r").run("issue", "list")
+
+
+def test_campaign_issues_explain_how_they_will_be_tackled() -> None:
+    campaign = [i for i in REAL if i.key.startswith("CAMP")]
+    assert len(campaign) >= 15
+    for issue in campaign:
+        assert "area: campaigns" in issue.labels, issue.key
+        assert "## Approach" in issue.body or issue.key == "CAMP00", f"{issue.key} needs an Approach section"
+    epic = next(i for i in campaign if i.key == "CAMP00")
+    assert set(epic.blocked_by) == {i.key for i in campaign if i.key != "CAMP00"}  # the epic tracks every child
+
+
+def test_campaign_lanes_follow_the_agreed_phasing() -> None:
+    by_key = {i.key: i for i in REAL}
+    manual = ("CAMP01", "CAMP02", "CAMP03", "CAMP04", "CAMP05", "CAMP06", "CAMP07", "CAMP08", "CAMP09", "CAMP13", "CAMP14", "CAMP15")
+    auto = ("CAMP10", "CAMP11", "CAMP12", "CAMP16", "CAMP17")
+    assert all(by_key[k].milestone == "Phase 5: Growth" for k in manual)
+    assert all(by_key[k].milestone == "Phase 6: Monetisation" for k in auto)
+    assert "CAMP15" in by_key["CAMP10"].blocked_by  # no feed work before the pilot has answered
+
+
+def test_dashboard_issues_follow_the_agreed_design() -> None:
+    by_key = {i.key: i for i in REAL}
+    dash = [i for i in REAL if i.key.startswith("DASH")]
+    assert len(dash) == 22
+    assert all("area: dashboard" in i.labels for i in dash)
+    for issue in dash:
+        if issue.state == "open" and issue.key != "DASH00":
+            assert "## Approach" in issue.body, f"{issue.key} needs an Approach section"
+    epic = by_key["DASH00"]
+    assert set(epic.blocked_by) == {i.key for i in dash if i.key != "DASH00"}
+    # phasing from the design document
+    phase_l = {"DASH01", "DASH02", "DASH03", "DASH04", "DASH05", "DASH19"}
+    phase_1 = {"DASH06", "DASH07", "DASH08", "DASH09", "DASH20", "DASH21"}
+    assert {k for k in phase_l if by_key[k].milestone == "Phase L: Local build"} == phase_l
+    assert {k for k in phase_1 if by_key[k].milestone == "Phase 1: First deploy to staging"} == phase_1
+    assert all(by_key[f"DASH{n}"].milestone == "Phase 5: Growth" for n in range(10, 19))
+    # the decision log is already delivered; the design document is referenced
+    assert by_key["DASH01"].state == "closed"
+    assert all("docs/admin-dashboard-design.md" in by_key[k].body for k in ("DASH00", "DASH01", "DASH02"))
+
+
+def test_dashboard_replaces_the_old_analytics_page_and_overlaps_are_pointed_at_it() -> None:
+    by_key = {i.key: i for i in REAL}
+    assert "DASH10" in by_key["GR01"].blocked_by and "Analytics admin page" not in by_key["GR01"].title
+    assert "DASH07" in by_key["L13B"].body
+
+
+def test_critical_alert_classes_from_the_design_all_have_an_owner_issue() -> None:
+    body = {i.key: i.body for i in REAL}
+    assert "09:15" in body["DASH05"] and "09:15" in body["DASH06"]      # the late-digest check
+    assert "48 hours" in body["DASH05"]                                    # submission waiting
+    assert "certificate" in body["DASH06"].lower() and "backup" in body["DASH06"].lower()
+    assert "dead" in body["DASH05"].lower()                                # dead outbox rows

@@ -190,7 +190,7 @@ labels: type: feature, area: backend, area: monitoring, priority: medium
 blocked_by: L08D, L14C
 
 ## Context
-Failures must be visible without watching logs. The admin is where the maintainer inspects a held anomaly run and resends emails that permanently failed.
+Failures must be visible without watching logs. The admin is where the maintainer inspects a held anomaly run and resends emails that permanently failed. The admin dashboard (DASH07 to DASH09) later surfaces the same items as tiles with inline actions, and calls the same service functions, so build the actions as functions here that both the admin lists and the dashboard can use.
 
 ## Tasks
 - [ ] Source health page: last run, status, counts, anomaly reason, freshness against the limit, requests used today against the budget

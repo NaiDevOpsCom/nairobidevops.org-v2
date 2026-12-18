@@ -128,26 +128,30 @@ Kenya's Data Protection Act applies to employer emails and Google Analytics. Whe
 ## References
 PRD v4.1 section 10, System Design v2.1 section 8 (Privacy)
 
-# [GR01] Analytics admin page
+# [GR01] Measure the PRD success metrics through the dashboard
 milestone: Phase 5: Growth
-labels: type: feature, area: backend, area: data, priority: medium
-blocked_by: LN04
+labels: type: task, area: dashboard, area: data, priority: medium
+blocked_by: DASH10, DASH12, DASH15, DASH17, LN04
 
 ## Context
-The success metrics (listings, visitors, submissions, affiliate revenue, click-through) are only useful if someone looks at them. A small admin page reads the cookieless counters and source data.
+This used to be a single "analytics admin page". It is now delivered by the admin dashboard (the DASH issues), so what remains here is the process: using it, and proving that every metric in PRD section 13 can actually be read from it after launch. The 30-day and 90-day targets only matter if someone looks at them.
 
 ## Tasks
-- [ ] Views, apply clicks and click-through per job, source, track and week
-- [ ] Open listings and average listing age, submissions and approval rate
-- [ ] Source performance: jobs contributed, share expired, rejection rate
-- [ ] Compare against the 30-day and 90-day targets in the PRD
-- [ ] Export as CSV; no personal data anywhere
+- [ ] After launch, check each PRD section 13 metric against the dashboard: active listings, daily visitors, employer submissions, average listing age, affiliate revenue, classifier accuracy, false expiries, digest reliability, apply click-through
+- [ ] List any metric the dashboard cannot show and decide to add it, replace it, or drop it (the board deliberately does not measure unique visitors)
+- [ ] Review the targets at 30 and 90 days and record the outcome in a comment
+- [ ] Set a monthly 15-minute review habit with the numbers and the actions that follow
+- [ ] Update the targets in the dashboard when the plan changes
 
 ## Acceptance criteria
-- Every metric in PRD section 13 can be read from one page
+- Every PRD metric has a source on the dashboard or a recorded reason it has none
+- The 30-day and 90-day reviews are written down
+
+## Approach
+Do not build a new page here. If a number is missing, add it to the dashboard as a panel or a metric, through the existing framework.
 
 ## References
-PRD v4.1 section 13
+PRD v4.1 section 13, docs/admin-dashboard-design.md
 
 # [GR02] Moderators with approve and reject only
 milestone: Phase 5: Growth

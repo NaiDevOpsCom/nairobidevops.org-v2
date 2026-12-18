@@ -230,7 +230,7 @@ class Gh:
 
     def existing_issues(self) -> dict[str, dict[str, object]]:
         out = self.run("issue", "list", "--repo", self.repo, "--state", "all", "--limit", "2000",
-                       "--json", "number,body,state")
+                       "--json", "number,body,state,labels")
         found: dict[str, dict[str, object]] = {}
         for item in json.loads(out or "[]"):
             match = MARKER_RE.search(item.get("body") or "")
@@ -252,7 +252,8 @@ class Gh:
             raise RuntimeError(f"could not read the issue number from {url!r}")
         return int(match.group(1))
 
-    def edit_issue(self, number: int, issue: Issue, body: str, labels: list[str]) -> None:
+    def edit_issue(self, number: int, issue: Issue, body: str, labels: list[str],
+                   remove_labels: list[str] | None = None) -> None:
         with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as handle:
             handle.write(body)
             path = handle.name
@@ -260,6 +261,8 @@ class Gh:
                 "--body-file", path, "--milestone", issue.milestone]
         for name in labels:
             args += ["--add-label", name]
+        for name in remove_labels or []:
+            args += ["--remove-label", name]
         self.run(*args)
 
     def close_issue(self, number: int) -> None:
@@ -341,7 +344,9 @@ def run(
         issue_labels = labels_for(issue, by_key)
         if issue.key in existing:
             if update:
-                gh.edit_issue(issue.number or 0, issue, body, issue_labels)
+                current = {label["name"] for label in existing[issue.key].get("labels", [])}  # type: ignore[union-attr]
+                remove = sorted(current - set(issue_labels))
+                gh.edit_issue(issue.number or 0, issue, body, issue_labels, remove)
                 stats["updated"] += 1
                 out(f"updated  #{issue.number} [{issue.key}]")
             else:
@@ -390,4 +395,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except BrokenPipeError:  # for example `... --dry-run | head`
+        sys.exit(0)

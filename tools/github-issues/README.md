@@ -7,9 +7,11 @@ small tool that creates them. Nothing here talks to GitHub until you run the cre
 
 | | |
 |---|---|
-| Issues | About 117, one per task, each with Context, Tasks (checkbox subtasks), Acceptance criteria and References |
+| Issues | About 157, one per task, each with Context, Tasks (checkbox subtasks), Acceptance criteria and References |
+| Campaigns | A set of `CAMP*` issues for partner and community cards on job pages (manual lane in Phase 5, auto lane in Phase 6), tracked by the `CAMP00` epic |
+| Dashboard | A set of `DASH*` issues for the role-aware admin dashboard (panels, attention engine, instant alerts, interactive charts, leadership summary), tracked by the `DASH00` epic and specified in `docs/admin-dashboard-design.md` |
 | Milestones | 8, one per phase: S (server baseline), L (local build), 1 (staging), 2 (public surface), 3 (Telegram), 4 (launch), 5 (growth), 6 (monetisation) |
-| Labels | 27, created automatically with colours, grouped by prefix: `type:`, `area:`, `priority:`, `status:`, `needs:`, `deadline` |
+| Labels | 29, created automatically with colours, grouped by prefix: `type:`, `area:`, `priority:`, `status:`, `needs:`, `deadline` |
 | Dependencies | Each issue lists `Blocked by #N` with live issue numbers, and open blockers add the `status: blocked` label |
 | Delivered work | Finished tasks (L01, L02, L04, L04X, L05, L06) are created already closed, with a "Delivered" section, so the history is complete |
 
