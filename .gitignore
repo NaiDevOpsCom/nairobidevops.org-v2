@@ -85,9 +85,8 @@ npm-debug.log*
 # ===== AI Workspace — local-only (provisioned per developer, not committed) =====
 .ai/
 
-# Graphify knowledge graph — commit graphify-out/ but ignore local cache
-graphify-out/cost.json
-graphify-out/cache/
+# Graphify — shared config is committed; generated graph output is local-only
+graphify-out/
 
 # Ignore local AI / tool state and generated config
 .claude/
@@ -102,7 +101,6 @@ graphify-out/cache/
 AGENT.md
 CLAUDE.md
 .github/copilot-instructions.md
-.graphifyignore
 
 
 

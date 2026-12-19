@@ -45,20 +45,34 @@ npm run workspace:report
 2. Use `{{placeholder}}` syntax for variable substitution
 3. Add usage instructions and link to relevant standards
 
-## Updating the Knowledge Graph
+## Graphify Knowledge Graph
+
+Graphify is an optional Claude Code skill. Install it once per machine; the generated graph stays local.
 
 ```bash
-# The graph auto-rebuilds on post-commit and post-checkout
-# via Graphify git hooks.
+# One-time setup (Python 3.10+ and Claude Code required)
+uv tool install graphifyy
+graphify install
+graphify hook install    # local hooks: post-commit, post-checkout, post-merge, post-rewrite
 
-# Manual rebuild:
-graphify update .
+# Verify
+graphify hook status
 
-# Query the graph:
-graphify query "question about codebase"
-graphify path "fileA" "fileB"
-graphify explain "concept name"
+# One-off opt-out for a Git operation that should not rebuild:
+GRAPHIFY_SKIP_HOOK=1 git commit -m "..."
 ```
+
+Build or refresh the graph from Claude Code with slash commands:
+
+```text
+/graphify .                         # full build
+/graphify . --update                # incremental refresh (new/changed files)
+/graphify query "question about codebase"
+/graphify path "fileA" "fileB"
+/graphify explain "concept name"
+```
+
+The local hooks rebuild the graph from code only (AST extraction, no LLM): changed files on commit, branch switches, merges, and rebases. Doc, paper, and image changes still need `/graphify . --update`, which uses Claude tokens and may incur cost. Rebuild logs go to `~/.cache/graphify-rebuild.log`.
 
 ## Troubleshooting
 
@@ -67,4 +81,5 @@ graphify explain "concept name"
 | `check:workspace` reports broken refs | File renamed/moved without updating cross-refs | Fix the reference path in the source file |
 | Sync scripts incomplete | New tool-specific directory added but not in sync target list | Add directory to the sync script's `TARGETS` array |
 | Session logs not being captured | Pre-commit hook not installed or outdated | Run `node scripts/setup-git-hooks.mjs` |
-| Graphify graph stale | Hook skipped during rebase/merge | Run `graphify update .` manually |
+| Graphify graph stale | Hook skipped, or docs/images changed | Run `/graphify . --update` from Claude Code |
+| `graphify: command not found` | CLI not installed on this machine | Run `uv tool install graphifyy` and restart your shell |

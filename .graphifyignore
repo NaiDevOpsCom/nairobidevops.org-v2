@@ -1,0 +1,20 @@
+# Files/directories to exclude from the Graphify knowledge graph.
+# Uses .gitignore syntax. Evaluated AFTER .gitignore (can only exclude more).
+# Keep this file committed so every contributor graphs the same corpus.
+
+node_modules/
+vendor/
+dist/
+coverage/
+.git/
+.jetro/
+.jet*
+.kiro/
+.qoder/
+.qodo/
+.cache/
+.cursor/
+.agents/
+
+# Generated graph output is local-only; never graph it back into itself.
+graphify-out/

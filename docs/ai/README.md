@@ -25,7 +25,7 @@ When present, the workspace is typically built in 7 phases:
 | Phase | What |
 |---|---|
 | **Foundation** | Entry point, master context, `.gitignore` for AI ephemera |
-| **AI Context** | Architecture/docs, domain knowledge, business rules, memory/ADRs, Graphify knowledge graph |
+| **AI Context** | Architecture/docs, domain knowledge, business rules, memory/ADRs, optional local Graphify knowledge graph |
 | **Skills** | 12 portable SKILL.md files for common development tasks |
 | **Rules & Standards** | 5 coding standards + 5 machine-readable `.mdc` rule files synced to 3 tool formats |
 | **Prompts, Workflows & Checklists** | 5 prompt templates, 4 process workflows, 4 quality checklists |
@@ -45,3 +45,4 @@ When present, the workspace is typically built in 7 phases:
 - [Architecture & Decisions](ARCHITECTURE.md) — how the AI workspace is structured and key design decisions
 - [Usage Guide](USAGE.md) — how to use the AI workspace day-to-day
 - [Maintenance](MAINTENANCE.md) — how to keep it current
+- [Graphify setup](GRAPHIFY.md) — optional local knowledge graph install and usage
