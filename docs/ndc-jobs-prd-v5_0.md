@@ -449,11 +449,11 @@ Out-of-range values are clamped, not errors; malformed values return 400. Unknow
   "total_pages": 5,
   "stats": { "open_count": 87, "closing_this_week": 6, "last_synced_at": "2026-12-20T10:02:11Z" },
   "facets": { "track": {"core": 31}, "role_type": {"SRE": 12}, "location_type": {"africa_remote": 22}, "eligibility": {"open_worldwide": 40} },
-  "source_status": [ { "slug": "remotive", "status": "ok", "last_success_at": "2026-12-20T10:02:11Z" } ]
+  "source_status": [ { "slug": "remotive", "name": "Remotive", "status": "ok", "last_success_at": "2026-12-20T10:02:11Z" } ]
 }
 ```
 
-Notes: `source` is a plain string (not an object); "last synced" is derived at render time from `stats.last_synced_at`; `source_status[].status` is `ok`, `degraded` or `down` and a `down` status drives the per-source banner. Salary period maps `annual` → "yr", `monthly` → "mo", and `null` omits the period entirely.
+Notes: `source` is a plain string (not an object); "last synced" is derived at render time from `stats.last_synced_at`; `source_status[].status` is `ok`, `degraded` or `down`; the page shows the source-health banner for any status other than `ok`, including `degraded`. Salary period maps `annual` → "yr", `monthly` → "mo", and `null` omits the period entirely.
 
 ---
 
