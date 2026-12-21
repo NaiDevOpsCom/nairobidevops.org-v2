@@ -184,3 +184,11 @@ adapter. The golden set must stay above 95% (it is 100% today); see `test_golden
 Known limits, by design: titles only (no description), English only, `Network Engineer` and
 `Systems Engineer` stay `Uncategorised` until an admin promotes them, and `Head of ...` titles are
 classified by their keywords (only director, VP and chief titles are blocked).
+
+## Experience level
+
+`Job.experience_level` is derived from the title by the pure function
+`apps.ingest.classify.classify_experience(title)`; it is title-only (no years data) and returns
+`junior`, `senior`, `lead`, or `unspecified` (never `mid`). L09 ingestion must populate it for real
+jobs. The temporary stub API also derives it with `classify_experience` so local filtering
+(`?experience=...`) matches the production shape.

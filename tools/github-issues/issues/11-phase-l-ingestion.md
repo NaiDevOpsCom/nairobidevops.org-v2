@@ -80,6 +80,7 @@ All external data is untrusted. Validation and normalization sit between the col
 - [ ] Normalize: strip HTML to plain text (descriptions are stored as plain text; any HTML kept goes through an allowlist sanitizer), cap field lengths, trim and canonicalise salary, parse dates
 - [ ] URLs must be `http` or `https` only; reject other schemes at ingest (and again at render)
 - [ ] Call `classify_role(title)`, then eligibility with its stored evidence; `Uncategorised` jobs are stored but never public
+- [ ] Call `classify_experience(title)` and store the result in `experience_level` (approved in #521; no `mid` inference)
 - [ ] Derive `location_type` from location and eligibility
 - [ ] Compute `dedup_key = sha256(normalized title | normalized company | country-or-remote)`
 - [ ] Tests with hostile input: script tags, `javascript:` URLs, oversized fields, missing fields

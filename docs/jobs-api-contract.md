@@ -1,4 +1,4 @@
-# Jobs API contract (v0.1)
+# Jobs API contract (v0.2)
 
 Shared spec for the Django API (Task Plan L11) and the React listing (L15). Until L11 lands,
 `backend/apps/catalog/stub_api.py` serves seed data that follows this contract exactly.
@@ -27,16 +27,19 @@ regression is covered by `resolveApiBase` and `fetchJobs` tests in
 |---|---|---|
 | `q` | text, max 100 chars | Title, company and tags. Longer input is truncated |
 | `track` | csv of `core,security,software,data_ai,product,qa` | |
-| `role_type` | csv of role names | Frontend `RoleType` values |
+| `role_type` | csv of role names | Classifier role names from `facets.role_type`; `Uncategorised` is never returned |
 | `location_type` | csv of `africa_remote,africa_onsite,international_remote` | |
-| `eligibility` | csv of `africa_based,open_worldwide,unclear,restricted` | **Omitted = all except `restricted`.** `restricted` only when asked for |
-| `sort` | `newest` (default), `closing_soon`, `salary_desc` | |
+| `eligibility` | csv of `africa_based,open_worldwide,unclear,restricted` | **Omitted = all except `restricted`.** The UI offers a default-off Restricted toggle; `restricted` only when asked for |
+| `experience` | single value: `junior`, `senior`, `lead`, `unspecified` | Derived from title tokens by `classify_experience()`; empty/absent = no filter |
+| `posted_within` | single value: `24h`, `7d`, `30d` | Based on `posted_at`; empty/absent = no filter |
+| `sort` | `newest` (default), `closing_soon`, `salary_desc`, `relevance` | `relevance` needs a non-empty `q`; without `q` it falls back to `newest` |
 | `page` | integer, default 1 | Clamped to 1..200 |
 | `per_page` | integer, default 20 | Clamped to 1..50. Asking for 1000 returns 50 |
 
-Each csv accepts at most 10 values. An unknown enum value, an unknown `sort`, or a non-integer
-`page`/`per_page` returns **400** `{"error": "..."}`. Out-of-range numbers are clamped, not errors.
-Jobs with role `Uncategorised` are never returned.
+Each csv accepts at most 10 values. An unknown enum value (including `experience` or
+`posted_within`), an unknown `sort`, or a non-integer `page`/`per_page` returns **400**
+`{"error": "..."}`. Out-of-range numbers are clamped, not errors. Jobs with role `Uncategorised`
+are never returned. `relevance` sorting without `q` is treated as `newest`, not an error.
 
 ### Response 200
 
@@ -69,6 +72,7 @@ Jobs with role `Uncategorised` are never returned.
 | `title`, `company` | string | Plain text |
 | `role_type` | string | |
 | `track` | enum | |
+| `experience_level` | string | `junior`, `senior`, `lead` or `unspecified`; derived from title |
 | `location_type` | enum or null | |
 | `location_detail` | string or null | |
 | `eligibility` | enum | |
@@ -99,7 +103,22 @@ Not in the list payload on purpose: `description`, `apply_url` (the redirect hid
 Id only, never a URL. Responds 302 to the stored `http`/`https` apply URL, `no-store`; 404 if the
 id is unknown or the stored URL is not http(s). Never fetches the target.
 
+## Decisions recorded in issue #521
+
+These answers update the contract and the frontend together; see PRD v5.0
+(`docs/ndc-jobs-prd-v5_0.md`, FR-L2, FR-C4, FR-E5, FR-K5) for the product requirements.
+
+- **Experience level:** derived from titles by `classify_experience()`; stored as `experience_level`
+  and filtered with the single-value `experience` param. No `mid` inference.
+- **Posted within:** supported by `posted_within=24h|7d|30d` in API and UI.
+- **Relevance sort:** supported with `sort=relevance` and non-empty `q`; real API uses FULLTEXT
+  scoring, stub uses a deterministic local score. Without `q` it falls back to `newest`.
+- **Salary display:** confirmed — show `From X` / `Up to X` when only one bound is known.
+- **Role list:** frontend options come from `facets.role_type`, not a hardcoded enum;
+  `Uncategorised` is never public.
+- **Restricted eligibility:** explicit default-off UI toggle; API still hides Restricted unless
+  `eligibility=restricted` is requested.
+
 ## Not built yet (L12 and later)
 
-`/job/<slug>` pages, `/job/api/stats`, `/job/health/freshness`, `experience_level` (no data source
-decided), `posted within` filter, `relevance` sort.
+`/job/<slug>` pages, `/job/api/stats`, `/job/health/freshness`.

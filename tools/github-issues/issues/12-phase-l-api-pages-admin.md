@@ -7,10 +7,10 @@ blocked_by: L09
 `apps/catalog/stub_api.py` serves seed data that already follows `docs/jobs-api-contract.md`. This issue replaces it with queries over the database behind the same contract, so the frontend keeps working unchanged. No listing query may load the whole table.
 
 ## Tasks
-- [ ] `/job/api/jobs`: filters `q`, `track`, `role_type`, `location_type`, `eligibility`, `sort`, `page`, `per_page`
+- [ ] `/job/api/jobs`: filters `q`, `track`, `role_type`, `location_type`, `eligibility`, `experience`, `posted_within`, `sort` (including `relevance` with `q`), `page`, `per_page`
 - [ ] Server-side caps: `per_page` default 20 and maximum 50 (a client asking for 1000 receives 50), `page` maximum 200, `q` maximum 100 characters, each list at most 10 values; out-of-range numbers are clamped, malformed values are 400
 - [ ] Eligibility default hides Restricted; `Uncategorised` is never returned; only `active` jobs
-- [ ] Search: FULLTEXT first, `LIKE` only for terms shorter than the FULLTEXT minimum and only on title and company (no leading-wildcard `LIKE` on description)
+- [ ] Search: FULLTEXT first, `LIKE` only for terms shorter than the FULLTEXT minimum and only on title and company (no leading-wildcard `LIKE` on description); use the FULLTEXT score for `sort=relevance`
 - [ ] Response includes `stats` (`open_count`, `closing_this_week`, `last_synced_at`), `facets` over all visible open jobs, and `source_status` per source
 - [ ] `/job/api/stats` endpoint (counts for the hero and the future analytics page)
 - [ ] Map empty strings to `null` for `location_type` and `salary_period`; `apply_path` is `/job/out/<id>`, `page_path` is `/job/<slug>`

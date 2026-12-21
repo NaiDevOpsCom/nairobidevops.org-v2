@@ -8,6 +8,7 @@ import {
   buildQueryString,
   fetchJobs,
   loadSavedResults,
+  normalizeFilters,
   parseJobsResponse,
   resolveApiBase,
   saveResults,
@@ -53,6 +54,53 @@ describe("buildQueryString", () => {
     expect(params.get("eligibility")).toBe("africa_based");
     expect(params.get("sort")).toBe("closing_soon");
     expect(params.get("page")).toBe("3");
+  });
+
+  it("sends experience, posted_within and relevance with the exact param names", () => {
+    const qs = buildQueryString({
+      ...DEFAULT_FILTERS,
+      q: "sre",
+      experience: "senior",
+      posted_within: "7d",
+      sort: "relevance",
+    });
+    const params = new URLSearchParams(qs);
+    expect(params.get("experience")).toBe("senior");
+    expect(params.get("posted_within")).toBe("7d");
+    expect(params.get("sort")).toBe("relevance");
+    expect(params.has("experience")).toBe(true);
+    expect(params.has("posted_within")).toBe(true);
+  });
+
+  it("omits empty experience and posted_within", () => {
+    const qs = buildQueryString({ ...DEFAULT_FILTERS, experience: "", posted_within: "" });
+    expect(qs).toBe("page=1&per_page=20");
+  });
+});
+
+describe("normalizeFilters", () => {
+  it("keeps valid values and defaults invalid or missing ones", () => {
+    const normalized = normalizeFilters({
+      ...DEFAULT_FILTERS,
+      q: "k8s",
+      experience: "lead",
+      posted_within: "24h",
+      sort: "relevance",
+    });
+    expect(normalized).toMatchObject({
+      q: "k8s",
+      experience: "lead",
+      posted_within: "24h",
+      sort: "relevance",
+    });
+
+    const invalid = normalizeFilters({
+      ...DEFAULT_FILTERS,
+      experience: "principal" as never,
+      posted_within: "1y" as never,
+      sort: "random" as never,
+    });
+    expect(invalid).toMatchObject({ experience: "", posted_within: "", sort: "newest" });
   });
 });
 
@@ -284,6 +332,19 @@ describe("parseJobsResponse", () => {
       jobs: [{ ...job, tags: ["kubernetes", 42, null, { a: 1 }, "aws"] }],
     });
     expect(parsed.jobs[0].tags).toEqual(["kubernetes", "aws"]);
+  });
+
+  it("normalises experience_level to a string when present", () => {
+    const withLevel = parseJobsResponse({
+      ...envelope,
+      jobs: [{ ...job, experience_level: "senior" }],
+    });
+    const withJunk = parseJobsResponse({
+      ...envelope,
+      jobs: [{ ...job, experience_level: 42 }],
+    });
+    expect(withLevel.jobs[0].experience_level).toBe("senior");
+    expect(withJunk.jobs[0].experience_level).toBeUndefined();
   });
 
   it("drops source entries that cannot be named and defaults facets to an object", () => {

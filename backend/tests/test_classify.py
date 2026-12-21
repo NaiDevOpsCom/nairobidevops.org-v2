@@ -7,6 +7,7 @@ from apps.ingest.classify import (
     UNCATEGORISED,
     Classification,
     Track,
+    classify_experience,
     classify_role,
     normalize_title,
 )
@@ -91,3 +92,27 @@ def test_public_results_always_carry_a_track() -> None:
 def test_long_titles_are_fast_and_safe() -> None:
     nasty = "devops " * 2000 + "!" * 5000
     assert classify_role(nasty).role_type == "DevOps Engineer"
+
+
+@pytest.mark.parametrize(("title", "expected"), golden.EXPERIENCE_GOLDEN)
+def test_experience_golden_titles(title: str, expected: str) -> None:
+    assert classify_experience(title) == expected
+
+
+def test_experience_defaults_to_unspecified_and_never_mid() -> None:
+    assert classify_experience(None) == "unspecified"
+    assert classify_experience("") == "unspecified"
+    assert classify_experience("Mid-level Backend Engineer") == "unspecified"
+    assert classify_experience("Cloud Engineer II") == "unspecified"
+
+
+def test_experience_priority_and_word_boundaries() -> None:
+    # lead wins over other tokens if present as a lead role
+    assert classify_experience("Lead Senior Engineer") == "lead"
+    # senior/junior detected
+    assert classify_experience("Senior Civil Engineer") == "senior"
+    assert classify_experience("Junior Engineer") == "junior"
+    # negative / substring traps
+    assert classify_experience("Leadership Coach") == "unspecified"
+    assert classify_experience("Lead Generation Specialist") == "unspecified"
+    assert classify_experience("Team Leaderboard Engineer") == "unspecified"

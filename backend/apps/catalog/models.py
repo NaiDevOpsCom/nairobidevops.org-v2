@@ -118,10 +118,23 @@ class Job(models.Model):
     # Plain text only (System Design section 8). Stripped 30 days after expiry.
     description = models.TextField(blank=True)
 
+    class ExperienceLevel(models.TextChoices):
+        JUNIOR = "junior"
+        SENIOR = "senior"
+        LEAD = "lead"
+        UNSPECIFIED = "unspecified"
+
     # A plain string, not a DB enum: adding a role must never need a migration.
-    # Values match the frontend RoleType union, plus "Uncategorised" (never public).
+    # Values are classified by apps.ingest.classify (frontend shows a human label).
+    # "Uncategorised" is never public.
     role_type = models.CharField(max_length=60, default="Uncategorised")
     track = models.CharField(max_length=20, choices=Track, default=Track.CORE)
+    experience_level = models.CharField(
+        max_length=20,
+        choices=ExperienceLevel,
+        default=ExperienceLevel.UNSPECIFIED,
+        blank=True,
+    )
     location_type = models.CharField(
         max_length=30, choices=LocationType, blank=True
     )  # "" = unknown
@@ -158,6 +171,10 @@ class Job(models.Model):
             models.Index(fields=["status", "posted_at"], name="job_status_posted_idx"),
             models.Index(fields=["status", "track", "posted_at"], name="job_status_track_idx"),
             models.Index(fields=["status", "role_type", "posted_at"], name="job_status_role_idx"),
+            models.Index(
+                fields=["status", "experience_level", "posted_at"],
+                name="job_status_exp_posted_idx",
+            ),
             models.Index(fields=["dedup_key"], name="job_dedup_key_idx"),
         ]
 

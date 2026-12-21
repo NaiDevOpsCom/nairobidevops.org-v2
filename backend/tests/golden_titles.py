@@ -3,6 +3,8 @@
 Each entry is (title, expected role_type). Titles are grouped by what they prove.
 Add every misclassification you find here BEFORE fixing the rule, so it can never
 come back. ``Uncategorised`` means hidden from the public listing.
+
+Also includes ``EXPERIENCE_GOLDEN`` for ``classify_experience`` (title-only, no years).
 """
 
 U = "Uncategorised"
@@ -202,4 +204,39 @@ ALL: list[tuple[str, str]] = [
     *DATA_AI,
     *PRODUCT_AND_QA,
     *UNCATEGORISED,
+]
+
+# ── Experience (title-only) ───────────────────────────────────────────────────
+
+EXPERIENCE_GOLDEN: list[tuple[str, str]] = [
+    # lead takes priority
+    ("Team Lead, DevOps", "lead"),
+    ("Tech Lead - Platform", "lead"),
+    ("Technical Lead (SRE)", "lead"),
+    ("Engineering Lead, Infrastructure", "lead"),
+    ("Lead DevOps Engineer", "lead"),
+    # senior
+    ("Senior DevOps Engineer", "senior"),
+    ("Sr. SRE", "senior"),
+    ("Staff Platform Engineer", "senior"),
+    ("Principal Cloud Architect", "senior"),
+    # junior
+    ("Junior DevOps Engineer", "junior"),
+    ("Jr. Cloud Engineer", "junior"),
+    ("DevOps Intern", "junior"),
+    ("Graduate Software Engineer", "junior"),
+    ("Entry Level Backend Engineer", "junior"),
+    ("Associate Security Analyst", "junior"),
+    # unspecified (no signal / ambiguous / should not guess mid)
+    ("DevOps Engineer", "unspecified"),
+    ("Platform Engineer", "unspecified"),
+    ("Cloud Engineer II", "unspecified"),
+    ("Mid-level Backend Engineer", "unspecified"),
+    ("", "unspecified"),
+    # negative/substring traps
+    ("Leadership Coach", "unspecified"),
+    ("Lead Generation Specialist", "unspecified"),  # "lead generation" is not a seniority lead
+    ("Team Leaderboard Engineer", "unspecified"),
+    # role/experience independence: experience can be senior even if role uncategorised
+    ("Senior Civil Engineer", "senior"),
 ]

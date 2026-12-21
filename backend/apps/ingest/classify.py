@@ -76,6 +76,38 @@ def _rx(*alternatives: str) -> re.Pattern[str]:
     return re.compile(r"(?<![a-z0-9])(?:" + "|".join(alternatives) + r")(?![a-z0-9])")
 
 
+# ── Experience (title-only, conservative) ────────────────────────────────────
+
+# "lead" is a seniority signal, but avoid common non-seniority phrases.
+_LEAD = re.compile(
+    r"(?<![a-z0-9])(?:"
+    r"team lead|tech lead|technical lead|engineering lead"
+    r"|lead(?!\s+(?:generation|gen|magnet|capture|nurtur\w+))"
+    r")(?![a-z0-9])"
+)
+_SENIOR = _rx(r"senior", r"sr", r"staff", r"principal")
+_JUNIOR = _rx(r"junior", r"jr", r"intern", r"graduate", r"entry", r"associate")
+
+
+def classify_experience(title: str | None) -> str:
+    """Return the experience level implied by a job title.
+
+    Conservative and title-only (no years data). Priority: lead > senior > junior.
+    Returns one of ``"junior"``, ``"senior"``, ``"lead"``, ``"unspecified"``.
+    Never infers ``mid``.
+    """
+    if not title or not title.strip():
+        return "unspecified"
+    norm = normalize_title(title)
+    if _LEAD.search(norm):
+        return "lead"
+    if _SENIOR.search(norm):
+        return "senior"
+    if _JUNIOR.search(norm):
+        return "junior"
+    return "unspecified"
+
+
 # ── 1. Block list (checked FIRST) ─────────────────────────────────────────────
 
 BLOCK_RULES: list[tuple[str, re.Pattern[str]]] = [

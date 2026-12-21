@@ -25,10 +25,10 @@ import {
   AFRICA_FRIENDLY,
   DEFAULT_FILTERS,
   LOCATION_OPTIONS,
-  SORT_OPTIONS,
   countActiveFilters,
   isAfricaFriendly,
   toggleIn,
+  visibleSortOptions,
 } from "@/lib/jobFilters";
 
 function statNumber(id: string, fallback: string): string {
@@ -230,7 +230,7 @@ export default function Jobs() {
               }
               className="bg-card text-foreground border border-border rounded-md pl-3 pr-8 py-1.5 text-sm appearance-none focus:outline-none focus:ring-2 focus:ring-ring"
             >
-              {SORT_OPTIONS.map((o) => (
+              {visibleSortOptions(filters.q.trim().length > 0).map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
                 </option>
@@ -302,7 +302,7 @@ export default function Jobs() {
                     }
                     className="bg-card text-foreground border border-border rounded-md pl-3 pr-8 py-1.5 text-sm appearance-none focus:outline-none focus:ring-2 focus:ring-ring"
                   >
-                    {SORT_OPTIONS.map((o) => (
+                    {visibleSortOptions(filters.q.trim().length > 0).map((o) => (
                       <option key={o.value} value={o.value}>
                         {o.label}
                       </option>

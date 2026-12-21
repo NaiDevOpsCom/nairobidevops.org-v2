@@ -337,21 +337,29 @@ Task Plan v3.1 open decision D9, System Design v2.1 section 7
 
 # [DEC-SCOPE] Decisions: frontend filter scope, salary display and role list
 milestone: Phase L: Local build
-labels: type: decision, area: frontend, status: needs-input, priority: low
+labels: type: decision, area: frontend, priority: low, documentation
 
 ## Context
 The PRD lists some filters that no data source supports yet, and leaves a few display questions open. Each needs a yes or no so the frontend does not carry dead controls.
 
 ## Tasks
-- [ ] Experience level filter: no field or rule produces the data. Derive from titles (junior, senior, lead) or drop it for launch
-- [ ] Posted-within filter (24 h, 7 d, 30 d): add to the API and UI or defer
-- [ ] Relevance sort: needs FULLTEXT scoring; add when search is built or defer
-- [ ] Salary display when only one bound is known: the frontend shows "From" or "Up to". Confirm
-- [ ] Role filter list: the classifier now produces 19 role values (Cloud Engineer, AI/ML Engineer and others) but the filter panel shows the original 8. Show all, group by track, or keep the track filter as the main control
-- [ ] Restricted eligibility: offer a visible toggle or keep it URL-only
+- [x] Experience level filter: derive from titles (`junior`, `senior`, `lead`) via `classify_experience()`; store as `experience_level` and expose `experience` param. No `mid` inference
+- [x] Posted-within filter (24 h, 7 d, 30 d): added to API and UI as `posted_within`
+- [x] Relevance sort: added with `sort=relevance`; requires non-empty `q`; stub scores locally, real API uses FULLTEXT
+- [x] Salary display when only one bound is known: confirmed "From" / "Up to" (PRD O-1 resolved)
+- [x] Role filter list: options now come from `facets.role_type`; `Uncategorised` is never public
+- [x] Restricted eligibility: visible default-off toggle labelled "Restricted (not open to Africa)"; API still hides by default
+
+## Decisions
+- PRD v5.0 supersedes v4.1 and is the product-behaviour reference: `docs/ndc-jobs-prd-v5_0.md:5-8`.
+- FR-L2 and gap #10 require experience, posted-within and relevance: `docs/ndc-jobs-prd-v5_0.md:239`, `:611`; API params approved at `:398-403`.
+- Salary confirmation: FR-C4 and O-1 at `docs/ndc-jobs-prd-v5_0.md:259`, `:701`.
+- Role values: FR-K5 and glossary amended at `docs/ndc-jobs-prd-v5_0.md:142`, `:712`.
+- Restricted: FR-E5 at `docs/ndc-jobs-prd-v5_0.md:170`; visible toggle satisfies "explicit filter choice".
+- Contract updated in `docs/jobs-api-contract.md` (v0.2).
 
 ## Acceptance criteria
 - Each bullet answered in a comment; the frontend and API contract are updated to match
 
 ## References
-PRD v4.1 sections 8 and 15, docs/jobs-api-contract.md
+PRD v5.0 (`docs/ndc-jobs-prd-v5_0.md`) sections 5, 8, 10, 15 and 20; `docs/jobs-api-contract.md`
