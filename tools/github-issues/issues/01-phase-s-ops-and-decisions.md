@@ -353,9 +353,9 @@ The PRD lists some filters that no data source supports yet, and leaves a few di
 
 ## Decisions
 - PRD v5.0 supersedes v4.1 and is the product-behaviour reference: `docs/ndc-jobs-prd-v5_0.md:5-8`.
-- FR-L2 and gap #10 require experience, posted-within and relevance: `docs/ndc-jobs-prd-v5_0.md:239`, `:611`; API params approved at `:398-403`.
-- Salary confirmation: FR-C4 and O-1 at `docs/ndc-jobs-prd-v5_0.md:259`, `:701`.
-- Role values: FR-K5 and glossary amended at `docs/ndc-jobs-prd-v5_0.md:142`, `:712`.
+- FR-L2 and gap #10 require experience, posted-within and relevance: `docs/ndc-jobs-prd-v5_0.md:239`, `:617`; API params approved at `:401-402`.
+- Salary confirmation: FR-C4 and O-1 at `docs/ndc-jobs-prd-v5_0.md:259`, `:707`.
+- Role values: FR-K5 and glossary amended at `docs/ndc-jobs-prd-v5_0.md:142`, `:718`.
 - Restricted: FR-E5 at `docs/ndc-jobs-prd-v5_0.md:170`; visible toggle satisfies "explicit filter choice".
 - Contract updated in `docs/jobs-api-contract.md` (v0.2).
 
