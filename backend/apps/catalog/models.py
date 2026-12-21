@@ -133,7 +133,6 @@ class Job(models.Model):
         max_length=20,
         choices=ExperienceLevel,
         default=ExperienceLevel.UNSPECIFIED,
-        blank=True,
     )
     location_type = models.CharField(
         max_length=30, choices=LocationType, blank=True

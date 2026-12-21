@@ -1,8 +1,10 @@
 import json
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
 from django.test import Client
+from django.utils import timezone
 
 
 def get(path: str) -> tuple[int, dict[str, Any]]:
@@ -117,14 +119,41 @@ def test_experience_filter(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_posted_within_filter() -> None:
-    _, day = get("/api/jobs?posted_within=24h")
-    assert day["total"] > 0
-    _, week = get("/api/jobs?posted_within=7d")
+    # Capture one reference time; no seed sits exactly on a window boundary, so
+    # the small delay between this clock and the server's is stable.
+    now = timezone.now()
+    windows = {
+        "24h": timedelta(hours=24),
+        "7d": timedelta(days=7),
+        "30d": timedelta(days=30),
+    }
+
+    bodies: dict[str, dict[str, Any]] = {}
+    for label, delta in windows.items():
+        _, body = get(f"/api/jobs?posted_within={label}")
+        bodies[label] = body
+        assert body["total"] > 0
+        cutoff = now - delta
+        for job in body["jobs"]:
+            posted_at = datetime.fromisoformat(job["posted_at"])
+            assert posted_at >= cutoff, f"{job['id']} ({job['posted_at']}) outside {label}"
+
+    day, week, month = bodies["24h"], bodies["7d"], bodies["30d"]
     assert week["total"] > day["total"]
-    _, month = get("/api/jobs?posted_within=30d")
     assert month["total"] >= week["total"]
     _, all_jobs = get("/api/jobs")
     assert month["total"] <= all_jobs["total"]
+
+    # At least one older seed job must be excluded from the 24h window.
+    day_ids = {j["id"] for j in day["jobs"]}
+    day_cutoff = now - windows["24h"]
+    older_ids = [
+        j["id"]
+        for j in all_jobs["jobs"]
+        if datetime.fromisoformat(j["posted_at"]) < day_cutoff
+    ]
+    assert older_ids, "expected at least one seed job older than 24h"
+    assert not (set(older_ids) & day_ids), "an older job leaked into the 24h window"
 
 
 def test_experience_and_posted_within_invalid_values_are_400() -> None:

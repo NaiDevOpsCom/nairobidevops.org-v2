@@ -147,6 +147,35 @@ describe("FilterPanel active state", () => {
   });
 });
 
+describe("FilterPanel role cap", () => {
+  it("disables unchecked role boxes once 10 are selected, leaving other groups alone", async () => {
+    const selected = Array.from({ length: 10 }, (_, i) => `R${String(i + 1).padStart(2, "0")}`);
+    const facets: JobsFacets = {
+      role_type: { ...Object.fromEntries(selected.map((role) => [role, 1])), R11: 1 },
+    };
+    const onChange = vi.fn();
+    const { container } = await renderPanel({
+      filters: { ...DEFAULT_FILTERS, role_type: selected },
+      facets,
+      onChange,
+    });
+
+    const extra = checkboxFor(container, "R11");
+    expect(extra.getAttribute("data-disabled")).toBe("");
+    expect(extra.getAttribute("title")).toContain("10");
+
+    // Selected boxes stay enabled so they can still be unchecked.
+    const first = checkboxFor(container, "R01");
+    expect(first.getAttribute("data-disabled")).toBeNull();
+
+    // The cap applies only to roles: every other checkbox group is unchanged.
+    const security = checkboxFor(container, "Security");
+    expect(security.getAttribute("data-disabled")).toBeNull();
+    await click(security);
+    expect(onChange).toHaveBeenCalledWith({ track: ["security"], page: 1 });
+  });
+});
+
 describe("FilterPanel toggling", () => {
   it.each([
     { label: "Security", key: "track" },

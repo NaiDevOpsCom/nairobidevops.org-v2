@@ -337,7 +337,7 @@ Task Plan v3.1 open decision D9, System Design v2.1 section 7
 
 # [DEC-SCOPE] Decisions: frontend filter scope, salary display and role list
 milestone: Phase L: Local build
-labels: type: decision, area: frontend, priority: low, documentation
+labels: type: decision, area: frontend, priority: low, area: docs
 
 ## Context
 The PRD lists some filters that no data source supports yet, and leaves a few display questions open. Each needs a yes or no so the frontend does not carry dead controls.
@@ -349,6 +349,7 @@ The PRD lists some filters that no data source supports yet, and leaves a few di
 - [x] Salary display when only one bound is known: confirmed "From" / "Up to" (PRD O-1 resolved)
 - [x] Role filter list: options now come from `facets.role_type`; `Uncategorised` is never public
 - [x] Restricted eligibility: visible default-off toggle labelled "Restricted (not open to Africa)"; API still hides by default
+- [ ] Merge `issue-521-filter-scope` (PR #657) and close this issue once the frontend and contract changes land
 
 ## Decisions
 - PRD v5.0 supersedes v4.1 and is the product-behaviour reference: `docs/ndc-jobs-prd-v5_0.md:5-8`.
@@ -360,6 +361,14 @@ The PRD lists some filters that no data source supports yet, and leaves a few di
 
 ## Acceptance criteria
 - Each bullet answered in a comment; the frontend and API contract are updated to match
+
+## Comments
+Evidence that every checked task above was answered, posted on issue #521 after the decisions:
+
+- Six answers to the scope questions: https://github.com/NaiDevOpsCom/nairobidevops.org-v2/issues/521#issuecomment-7910408005
+- Auto-close handoff: https://github.com/NaiDevOpsCom/nairobidevops.org-v2/issues/521#issuecomment-7910617530
+
+Each checked bullet in `## Tasks` was answered in these comments, so the boxes stay checked.
 
 ## References
 PRD v5.0 (`docs/ndc-jobs-prd-v5_0.md`) sections 5, 8, 10, 15 and 20; `docs/jobs-api-contract.md`

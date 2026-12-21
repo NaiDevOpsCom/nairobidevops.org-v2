@@ -4,6 +4,7 @@ import { DEFAULT_FILTERS, isAfricaFriendly, toggleIn } from "@/lib/jobFilters";
 import {
   API_BASE,
   ApiError,
+  type JobFilters,
   SAVED_RESULTS_TTL_MS,
   buildQueryString,
   fetchJobs,
@@ -76,6 +77,17 @@ describe("buildQueryString", () => {
     const qs = buildQueryString({ ...DEFAULT_FILTERS, experience: "", posted_within: "" });
     expect(qs).toBe("page=1&per_page=20");
   });
+
+  it("sends the unspecified experience value through unchanged", () => {
+    const qs = buildQueryString({ ...DEFAULT_FILTERS, experience: "unspecified" });
+    expect(new URLSearchParams(qs).get("experience")).toBe("unspecified");
+  });
+
+  it("clamps role_type to the API's 10-value cap", () => {
+    const roles = Array.from({ length: 13 }, (_, i) => `Role ${i + 1}`);
+    const qs = buildQueryString({ ...DEFAULT_FILTERS, role_type: roles });
+    expect(new URLSearchParams(qs).get("role_type")).toBe(roles.slice(0, 10).join(","));
+  });
 });
 
 describe("normalizeFilters", () => {
@@ -101,6 +113,37 @@ describe("normalizeFilters", () => {
       sort: "random" as never,
     });
     expect(invalid).toMatchObject({ experience: "", posted_within: "", sort: "newest" });
+  });
+
+  it("defaults omitted or undefined experience, posted_within and sort", () => {
+    const omitted: Partial<JobFilters> = { ...DEFAULT_FILTERS };
+    delete omitted.experience;
+    delete omitted.posted_within;
+    delete omitted.sort;
+
+    expect(normalizeFilters(omitted as JobFilters)).toMatchObject({
+      experience: "",
+      posted_within: "",
+      sort: "newest",
+    });
+
+    const undefinedValues = {
+      ...DEFAULT_FILTERS,
+      experience: undefined,
+      posted_within: undefined,
+      sort: undefined,
+    } as unknown as JobFilters;
+    expect(normalizeFilters(undefinedValues)).toMatchObject({
+      experience: "",
+      posted_within: "",
+      sort: "newest",
+    });
+
+    // The request carries none of the three when they were absent/undefined.
+    const params = new URLSearchParams(buildQueryString(undefinedValues));
+    expect(params.has("experience")).toBe(false);
+    expect(params.has("posted_within")).toBe(false);
+    expect(params.has("sort")).toBe(false);
   });
 });
 

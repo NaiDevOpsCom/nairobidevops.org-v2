@@ -301,7 +301,7 @@ The 14-field list lives in PRD v3.1 and was not carried into later documents. Re
 |---|---|---|---|
 | 1 | Company name | text | yes |
 | 2 | Company website | URL | yes |
-| 3 | Contact name | text | yes |
+| 3 | Contact name | text (personal/private) | yes (never public) |
 | 4 | Contact email | email | yes (never public) |
 | 5 | Job title | text | yes |
 | 6 | Track / role type | select | yes |
@@ -313,6 +313,8 @@ The 14-field list lives in PRD v3.1 and was not carried into later documents. Re
 | 12 | Tech tags | list | no |
 | 13 | Apply URL | URL | yes |
 | 14 | Close date | date | no (default 60 days) |
+
+Contact name and contact email are personal employer data: private, never public or in the API, and retained for 90 days after the decision under the automated privacy lifecycle (deletion and subject-access/export) — see sections 9 and 11.
 
 ### 8.6 Telegram
 
@@ -364,6 +366,7 @@ The 14-field list lives in PRD v3.1 and was not carried into later documents. Re
 | Description and raw payload | Stripped 30 days after expiry |
 | Tombstone (id, slug, title, company, dates) | Kept 12 months |
 | Employer contact email | Deleted 90 days after the decision |
+| Employer contact name | Deleted 90 days after the decision, in the same automated privacy job as the contact email; both are included in deletion and subject-access/export requests |
 | Sent `email_outbox` rows | 30 days |
 | `notification` and `sync_run` | 90 days |
 | `rate_limit_hit` | 24 hours |
@@ -396,11 +399,11 @@ Schema changes go only through Django migrations committed to git, **expand-then
 | `track`, `role_type`, `location_type`, `eligibility` | Multi-value, max 10 values each |
 | `africa_friendly` | Boolean, derived from eligibility |
 | `experience`, `posted_within` | Single value |
-| `sort` | `newest` (default), `closing_soon`, `relevance` (salary sort is optional and not in the launch set) |
+| `sort` | `newest` (default), `closing_soon`, `relevance`, `salary_desc` |
 | `page` | 1 to 200 |
 | `per_page` | Default 20, **maximum 50** (a request for 1000 returns 50) |
 
-Out-of-range values are clamped, not errors; malformed values return 400. Unknown parameters are ignored. Search uses FULLTEXT; terms shorter than the FULLTEXT minimum fall back to `LIKE` on title and company only, with no leading wildcard on description.
+Out-of-range values are clamped, not errors; malformed values return 400. Unknown parameters are ignored. Search covers title, company and description via FULLTEXT; terms shorter than the FULLTEXT minimum fall back to `LIKE` on title and company only, with no leading wildcard on description. The temporary `stub_api.py` also matches tags for local development until L11A implements tag search.
 
 ### Job object (listing item)
 
@@ -416,9 +419,11 @@ Out-of-range values are clamped, not errors; malformed values return 400. Unknow
   "location_type": "africa_remote",
   "location_detail": "Kenya",
   "eligibility": "africa_based",
-  "eligibility_evidence": { "phrase": "Nairobi", "field": "location" },
+  "eligibility_evidence": "Office in Nairobi, Kenya (location)",
+  "experience_level": "senior",
   "verified": false,
   "is_featured": false,
+  "is_affiliate": true,
   "salary_min": 4000,
   "salary_max": 6000,
   "salary_currency": "USD",
@@ -442,13 +447,13 @@ Out-of-range values are clamped, not errors; malformed values return 400. Unknow
   "page": 1,
   "per_page": 20,
   "total_pages": 5,
-  "stats": { "open_count": 87, "closing_this_week": 6, "last_synced": "2026-12-20T10:02:11Z" },
+  "stats": { "open_count": 87, "closing_this_week": 6, "last_synced_at": "2026-12-20T10:02:11Z" },
   "facets": { "track": {"core": 31}, "role_type": {"SRE": 12}, "location_type": {"africa_remote": 22}, "eligibility": {"open_worldwide": 40} },
-  "source_status": [ { "slug": "remotive", "state": "ok", "last_complete_run": "2026-12-20T10:02:11Z" } ]
+  "source_status": [ { "slug": "remotive", "status": "ok", "last_success_at": "2026-12-20T10:02:11Z" } ]
 }
 ```
 
-Notes: `source` is a plain string (not an object); "last synced" is derived at render time from `stats.last_synced`; `source_status.state` is `ok`, `degraded` or `unavailable` and drives the per-source banner. Salary period values must be reconciled with the frontend (`annual` shows "yr", anything else "mo").
+Notes: `source` is a plain string (not an object); "last synced" is derived at render time from `stats.last_synced_at`; `source_status[].status` is `ok`, `degraded` or `down` and a `down` status drives the per-source banner. Salary period maps `annual` → "yr", `monthly` → "mo", and `null` omits the period entirely.
 
 ---
 
@@ -459,8 +464,9 @@ Notes: `source` is a plain string (not an object); "last synced" is derived at r
 | NFR-A1 | GA4 loads **only after consent**, with shortest retention and Google signals off. It will under-count because developers block it |
 | NFR-A2 | Cookieless internal counters per job per day: views and apply clicks, no IP, no user agent, no identifiers. They count clicks, not completed applications |
 | NFR-A3 | Rate limiting uses a keyed hash that changes daily and is deleted after 24 hours; it cannot be reversed to an address or linked across days |
-| NFR-A4 | **Fix before launch:** `analytics.js` currently loads GA without consent on production |
+| NFR-A4 | Regression test: `analytics.js` must not request GA before consent and must load it only after Accept on the production host (`nairobidevops.org`); it never loads on staging |
 | NFR-A5 | Kenya's Data Protection Act applies to employer emails and GA. Check the Data Protection Commissioner's registration guidance (this is not legal advice). Rewrite the privacy page to match |
+| NFR-A6 | `contact_name` is personal/private employer data with the same 90-day retention as `contact_email` (section 9). Both are covered by the automated privacy lifecycle: deletion after the decision window and inclusion in subject-access/export requests. Neither is shown publicly or in the API |
 
 ---
 
@@ -603,11 +609,11 @@ The existing `jobs.tsx` is the starting point. It keeps its layout and dark desi
 | 2 | Retry button calls `patchFilters({ page: 1 })` and `setFilters(prev => ({...prev, page: 1}))`, which does nothing when already on page 1 | Retry calls `refetch()` from `useJobs` | FR-L10 |
 | 3 | No fallback when the API fails; error replaces the whole list | Saved-results fallback in `sessionStorage` (10 minutes) plus banner; 503 handled distinctly from empty | FR-L10 |
 | 4 | Hero shows "Updated {lastSync}" twice (once as fallback text, once as its own item) | Show closing-this-week (or open count) and one "Updated" item | FR-L1 |
-| 5 | Search button has no handler | Make it work or remove it | FR-L5 |
-| 6 | Company logos load from remote URLs with a briefcase fallback | Initials avatar; no remote images (CSP) | FR-C1 |
-| 7 | Card title is plain text; Apply uses `affiliate_apply_url ?? apply_url` | Title links to `page_path`; Apply uses `apply_path` (tracked redirect) | FR-C2, FR-C6 |
+| 5 | Search updates results as you type (debounced); there is no Search button | None — already shipped; do not re-add a button | — |
+| 6 | Company logos already render as initials avatars; no remote images | None — already shipped (CSP constraint satisfied) | — |
+| 7 | Card title links to `page_path`; Apply uses `apply_path` (tracked redirect) | None — already shipped | — |
 | 8 | Urgency uses colour plus an emoji ("🔴 Closes in …", "⚠") | Text plus a shape or icon that does not depend on colour; consistent wording | FR-C7 |
-| 9 | "Closing today" pulse uses `animate-pulse` unconditionally | Use `motion-safe:animate-pulse` | FR-L13 |
+| 9 | Urgency pulse already uses `motion-safe:animate-pulse` | None — already shipped | — |
 | 10 | Only role type, location type and Africa-friendly filters | Add track, eligibility (default hides Restricted), experience level, posted-within; keep Africa-friendly as derived | FR-L2 |
 | 11 | Africa-friendly shown as a boolean badge | Eligibility badge (four labels) plus separate Verified badge | FR-C3, FR-E3 |
 | 12 | `job.source` accessed as a value while the Job type may be an object | `source` is a string; render "via {source}" | section 10 |

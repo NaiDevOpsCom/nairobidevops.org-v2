@@ -3,6 +3,7 @@ import {
   ELIGIBILITY_OPTIONS,
   EXPERIENCE_OPTIONS,
   LOCATION_OPTIONS,
+  MAX_ROLE_FILTERS,
   POSTED_WITHIN_OPTIONS,
   TRACK_OPTIONS,
   countActiveFilters,
@@ -19,6 +20,8 @@ interface CheckGroupProps<T extends string> {
   readonly idPrefix: string;
   readonly onToggle: (value: T) => void;
   readonly first?: boolean;
+  /** Once this many are selected, every unchecked box is disabled. */
+  readonly maxSelected?: number;
 }
 
 function CheckGroup<T extends string>({
@@ -29,7 +32,9 @@ function CheckGroup<T extends string>({
   idPrefix,
   onToggle,
   first = false,
+  maxSelected,
 }: CheckGroupProps<T>) {
+  const atLimit = maxSelected !== undefined && selected.length >= maxSelected;
   return (
     <div className={first ? "space-y-2.5" : "space-y-2.5 pt-4 border-t border-border"}>
       <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
@@ -38,21 +43,39 @@ function CheckGroup<T extends string>({
       <div className="space-y-2">
         {options.map(({ label, value }) => {
           const id = `${idPrefix}${title}-${value}`.replace(/\s+/g, "-").toLowerCase();
+          const isSelected = selected.includes(value);
+          const disabled = atLimit && !isSelected;
+          const hint = disabled
+            ? `You can select at most ${maxSelected} ${title.toLowerCase()} options`
+            : undefined;
+          const hintId = disabled ? `${id}-hint` : undefined;
           return (
             <label
               key={value}
               htmlFor={id}
-              className="flex items-center gap-2.5 text-sm text-foreground cursor-pointer"
+              title={hint}
+              className={[
+                "flex items-center gap-2.5 text-sm text-foreground",
+                disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+              ].join(" ")}
             >
               <Checkbox
                 id={id}
-                checked={selected.includes(value)}
+                checked={isSelected}
+                disabled={disabled}
+                aria-describedby={hintId}
+                title={hint}
                 onCheckedChange={() => onToggle(value)}
                 className="border-border data-[state=checked]:bg-primary data-[state=checked]:border-primary"
               />
               <span className="flex-1">{label}</span>
               {counts?.[value] !== undefined && (
                 <span className="text-xs text-muted-foreground">{counts[value]}</span>
+              )}
+              {hintId && (
+                <span id={hintId} className="sr-only">
+                  {hint}
+                </span>
               )}
             </label>
           );
@@ -156,6 +179,7 @@ export function FilterPanel({
           selected={filters.role_type}
           counts={facets.role_type}
           idPrefix={idPrefix}
+          maxSelected={MAX_ROLE_FILTERS}
           onToggle={(v) => onChange({ role_type: toggleIn(filters.role_type, v), page: 1 })}
         />
       )}

@@ -13,6 +13,9 @@ import type {
   Track,
 } from "@/lib/jobsApi";
 
+/** The API rejects a role_type CSV longer than this (documented 10-value cap). */
+export const MAX_ROLE_FILTERS = 10;
+
 export const TRACK_OPTIONS: { label: string; value: Track }[] = [
   { label: "Core (DevOps, SRE, Cloud)", value: "core" },
   { label: "Security", value: "security" },
@@ -41,6 +44,7 @@ export const EXPERIENCE_OPTIONS: { label: string; value: Experience | "" }[] = [
   { label: "Junior", value: "junior" },
   { label: "Senior", value: "senior" },
   { label: "Lead", value: "lead" },
+  { label: "Unspecified", value: "unspecified" },
 ];
 
 export const POSTED_WITHIN_OPTIONS: { label: string; value: PostedWithin | "" }[] = [

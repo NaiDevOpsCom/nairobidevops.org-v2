@@ -78,11 +78,18 @@ def _rx(*alternatives: str) -> re.Pattern[str]:
 
 # ── Experience (title-only, conservative) ────────────────────────────────────
 
-# "lead" is a seniority signal, but avoid common non-seniority phrases.
+# "lead" is a seniority signal, but avoid common non-seniority phrases. The
+# exclusion must follow EVERY lead form, not just the bare "lead": otherwise
+# "Team Lead Generation Specialist" / "Technical Lead Capture Engineer" slip
+# through via the compound form even though bare lead is correctly excluded.
+_LEAD_NOT_SENIOR = r"(?!\s+(?:generation|gen|magnet|capture|nurtur\w+))"
 _LEAD = re.compile(
     r"(?<![a-z0-9])(?:"
-    r"team lead|tech lead|technical lead|engineering lead"
-    r"|lead(?!\s+(?:generation|gen|magnet|capture|nurtur\w+))"
+    r"team lead" + _LEAD_NOT_SENIOR + r"|"
+    r"tech lead" + _LEAD_NOT_SENIOR + r"|"
+    r"technical lead" + _LEAD_NOT_SENIOR + r"|"
+    r"engineering lead" + _LEAD_NOT_SENIOR + r"|"
+    r"lead" + _LEAD_NOT_SENIOR +
     r")(?![a-z0-9])"
 )
 _SENIOR = _rx(r"senior", r"sr", r"staff", r"principal")

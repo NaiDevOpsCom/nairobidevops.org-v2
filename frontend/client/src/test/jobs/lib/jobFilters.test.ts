@@ -6,6 +6,7 @@ import {
   ELIGIBILITY_OPTIONS,
   EXPERIENCE_OPTIONS,
   LOCATION_OPTIONS,
+  MAX_ROLE_FILTERS,
   POSTED_WITHIN_OPTIONS,
   SORT_OPTIONS,
   TRACK_OPTIONS,
@@ -53,6 +54,10 @@ describe("option lists", () => {
     expect(DEFAULT_FILTERS.eligibility).toEqual([]);
   });
 
+  it("offers Unspecified as an experience option", () => {
+    expect(EXPERIENCE_OPTIONS).toContainEqual({ label: "Unspecified", value: "unspecified" });
+  });
+
   it("keeps value lists free of duplicates so a checkbox maps to one filter", () => {
     for (const options of [
       TRACK_OPTIONS,
@@ -65,6 +70,12 @@ describe("option lists", () => {
       const values = options.map((o) => o.value);
       expect(new Set(values).size).toBe(values.length);
     }
+  });
+});
+
+describe("role filter cap", () => {
+  it("matches the API's documented 10-value limit", () => {
+    expect(MAX_ROLE_FILTERS).toBe(10);
   });
 });
 

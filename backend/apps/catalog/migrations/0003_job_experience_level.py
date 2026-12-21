@@ -9,7 +9,6 @@ class Migration(migrations.Migration):
             model_name="job",
             name="experience_level",
             field=models.CharField(
-                blank=True,
                 choices=[
                     ("junior", "Junior"),
                     ("senior", "Senior"),

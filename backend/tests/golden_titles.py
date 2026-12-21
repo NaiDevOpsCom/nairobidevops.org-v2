@@ -215,11 +215,17 @@ EXPERIENCE_GOLDEN: list[tuple[str, str]] = [
     ("Technical Lead (SRE)", "lead"),
     ("Engineering Lead, Infrastructure", "lead"),
     ("Lead DevOps Engineer", "lead"),
+    ("Team Lead", "lead"),
+    ("Tech Lead", "lead"),
+    ("Technical Lead", "lead"),
+    ("Engineering Lead", "lead"),
     # senior
     ("Senior DevOps Engineer", "senior"),
     ("Sr. SRE", "senior"),
     ("Staff Platform Engineer", "senior"),
     ("Principal Cloud Architect", "senior"),
+    # lead still wins when a senior token is present
+    ("Senior Lead DevOps", "lead"),
     # junior
     ("Junior DevOps Engineer", "junior"),
     ("Jr. Cloud Engineer", "junior"),
@@ -233,9 +239,15 @@ EXPERIENCE_GOLDEN: list[tuple[str, str]] = [
     ("Cloud Engineer II", "unspecified"),
     ("Mid-level Backend Engineer", "unspecified"),
     ("", "unspecified"),
-    # negative/substring traps
+    # negative/substring traps: non-seniority "lead" must be excluded after
+    # EVERY lead form (bare, team/tech/technical/engineering), not just bare lead.
     ("Leadership Coach", "unspecified"),
     ("Lead Generation Specialist", "unspecified"),  # "lead generation" is not a seniority lead
+    ("Lead Nurturing Specialist", "unspecified"),
+    ("Team Lead Generation Specialist", "unspecified"),
+    ("Technical Lead Capture Engineer", "unspecified"),
+    ("Tech Lead Magnet Engineer", "unspecified"),
+    ("Engineering Lead Gen Specialist", "unspecified"),
     ("Team Leaderboard Engineer", "unspecified"),
     # role/experience independence: experience can be senior even if role uncategorised
     ("Senior Civil Engineer", "senior"),

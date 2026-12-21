@@ -3,6 +3,8 @@
 // Types, request building, response validation and the saved-results cache for the
 // Django job API. Contract: docs/jobs-api-contract.md. No React in this file.
 
+import { MAX_ROLE_FILTERS } from "@/lib/jobFilters";
+
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 export type LocationType = "africa_remote" | "africa_onsite" | "international_remote";
@@ -13,7 +15,7 @@ export type Track = "core" | "security" | "software" | "data_ai" | "product" | "
 
 export type Eligibility = "africa_based" | "open_worldwide" | "unclear" | "restricted";
 
-export type Experience = "junior" | "senior" | "lead";
+export type Experience = "junior" | "senior" | "lead" | "unspecified";
 
 export type PostedWithin = "24h" | "7d" | "30d";
 
@@ -150,7 +152,10 @@ export function buildQueryString(filters: JobFilters): string {
   const q = normalized.q.trim();
   if (q) params.set("q", q);
   if (normalized.track.length > 0) params.set("track", normalized.track.join(","));
-  if (normalized.role_type.length > 0) params.set("role_type", normalized.role_type.join(","));
+  // The API caps this CSV at 10 values; keep the request within the documented contract.
+  if (normalized.role_type.length > 0) {
+    params.set("role_type", normalized.role_type.slice(0, MAX_ROLE_FILTERS).join(","));
+  }
   if (normalized.location_type.length > 0) {
     params.set("location_type", normalized.location_type.join(","));
   }
@@ -202,7 +207,7 @@ const LOCATION_TYPES: readonly string[] = [
   "africa_onsite",
   "international_remote",
 ];
-const EXPERIENCES: readonly string[] = ["junior", "senior", "lead"];
+const EXPERIENCES: readonly string[] = ["junior", "senior", "lead", "unspecified"];
 const POSTED_WITHIN_VALUES: readonly string[] = ["24h", "7d", "30d"];
 const SORT_OPTIONS: readonly string[] = ["newest", "closing_soon", "salary_desc", "relevance"];
 

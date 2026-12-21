@@ -59,6 +59,16 @@ export default function Jobs() {
     setFilters((prev) => ({ ...prev, ...patch }));
   }, []);
 
+  // Relevance is only offered while a query exists, so an empty query must never
+  // keep it selected. Only query changes touch `sort`; other patches leave it be.
+  const patchQuery = useCallback((q: string) => {
+    setFilters((prev) => {
+      const next: JobFilters = { ...prev, q, page: 1 };
+      if (q.trim() === "") next.sort = "newest";
+      return next;
+    });
+  }, []);
+
   const clearFilters = useCallback(() => setFilters(DEFAULT_FILTERS), []);
 
   const activeFilterCount = countActiveFilters(filters);
@@ -123,14 +133,14 @@ export default function Jobs() {
                 type="search"
                 value={filters.q}
                 maxLength={100}
-                onChange={(e) => patchFilters({ q: e.target.value, page: 1 })}
+                onChange={(e) => patchQuery(e.target.value)}
                 placeholder="Search roles, companies, or technologies…"
                 aria-label="Search jobs"
                 className="w-full pl-10 pr-10 py-3 bg-card border border-border rounded-lg text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:ring-offset-background text-sm transition-all"
               />
               {filters.q && (
                 <button
-                  onClick={() => patchFilters({ q: "", page: 1 })}
+                  onClick={() => patchQuery("")}
                   className="absolute inset-y-0 right-3 my-auto text-muted-foreground hover:text-foreground"
                   aria-label="Clear search"
                 >

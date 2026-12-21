@@ -25,7 +25,7 @@ regression is covered by `resolveApiBase` and `fetchJobs` tests in
 
 | Param | Values | Notes |
 |---|---|---|
-| `q` | text, max 100 chars | Title, company and tags. Longer input is truncated |
+| `q` | text, max 100 chars | Title, company and description. Longer input is truncated |
 | `track` | csv of `core,security,software,data_ai,product,qa` | |
 | `role_type` | csv of role names | Classifier role names from `facets.role_type`; `Uncategorised` is never returned |
 | `location_type` | csv of `africa_remote,africa_onsite,international_remote` | |
@@ -40,6 +40,10 @@ Each csv accepts at most 10 values. An unknown enum value (including `experience
 `posted_within`), an unknown `sort`, or a non-integer `page`/`per_page` returns **400**
 `{"error": "..."}`. Out-of-range numbers are clamped, not errors. Jobs with role `Uncategorised`
 are never returned. `relevance` sorting without `q` is treated as `newest`, not an error.
+
+The `q` scope is title, company and description (the `job_search_ft` FULLTEXT index; tags are not
+indexed). The temporary `stub_api.py` also matches tags for local development until L11A adds tag
+search to the real API.
 
 ### Response 200
 

@@ -116,3 +116,28 @@ def test_experience_priority_and_word_boundaries() -> None:
     assert classify_experience("Leadership Coach") == "unspecified"
     assert classify_experience("Lead Generation Specialist") == "unspecified"
     assert classify_experience("Team Leaderboard Engineer") == "unspecified"
+
+
+def test_experience_lead_exclusion_applies_to_every_lead_form() -> None:
+    """PR #657: non-seniority 'lead' phrases must not slip through a compound form."""
+    for title in (
+        "Lead Generation Specialist",
+        "Lead Nurturing Specialist",
+        "Team Lead Generation Specialist",
+        "Technical Lead Capture Engineer",
+        "Tech Lead Magnet Engineer",
+        "Engineering Lead Gen Specialist",
+    ):
+        assert classify_experience(title) == "unspecified", title
+
+
+def test_experience_valid_lead_forms_and_priority() -> None:
+    """Compound lead forms stay lead, and lead outranks a senior token."""
+    for title in (
+        "Team Lead",
+        "Tech Lead",
+        "Technical Lead",
+        "Engineering Lead",
+        "Senior Lead DevOps",
+    ):
+        assert classify_experience(title) == "lead", title

@@ -347,6 +347,38 @@ describe("jobs page: filter interactions", () => {
     expect([...mobile.options].map((o) => o.value)).toContain("relevance");
   });
 
+  it("resets a relevance sort to newest when the clear-search button empties the query", async () => {
+    const { container } = await mount(<Jobs />);
+    const search = container.querySelector('input[type="search"]') as HTMLInputElement;
+
+    await typeInto(search, "sre");
+    await chooseOption(container.querySelector("#sort-desktop") as HTMLSelectElement, "relevance");
+    expect(latestFilters()).toMatchObject({ q: "sre", sort: "relevance" });
+
+    await click(container.querySelector('[aria-label="Clear search"]'));
+
+    expect(latestFilters()).toMatchObject({ q: "", sort: "newest", page: 1 });
+    expect(
+      [...(container.querySelector("#sort-desktop") as HTMLSelectElement).options].map(
+        (o) => o.value
+      )
+    ).not.toContain("relevance");
+  });
+
+  it("keeps relevance for non-empty query edits but drops it when typing empties the query", async () => {
+    const { container } = await mount(<Jobs />);
+    const search = container.querySelector('input[type="search"]') as HTMLInputElement;
+
+    await typeInto(search, "sre");
+    await chooseOption(container.querySelector("#sort-desktop") as HTMLSelectElement, "relevance");
+
+    await typeInto(search, "sre devops");
+    expect(latestFilters()).toMatchObject({ q: "sre devops", sort: "relevance" });
+
+    await typeInto(search, "");
+    expect(latestFilters()).toMatchObject({ q: "", sort: "newest", page: 1 });
+  });
+
   it("toggles a role provided by the API facets", async () => {
     useJobsMock.mockReturnValue(
       result({ facets: { role_type: { "Cloud Engineer": 2, "AI/ML Engineer": 1 } } })
