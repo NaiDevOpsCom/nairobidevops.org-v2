@@ -29,9 +29,16 @@ function sitemapPlugin(enabled: boolean): Plugin {
 export default defineConfig(({ mode }) => {
   const branch = process.env.GITHUB_BASE_REF || process.env.GITHUB_REF_NAME || "";
 
-  const isHardenedBranch = ["production", "staging", "main", "pre-dev", "pre-staging"].includes(
-    branch
-  );
+  // PRs into these branches must also get hardened builds: CI sets GITHUB_BASE_REF,
+  // and without the match Vite falls back to esbuild, which keeps console calls.
+  const isHardenedBranch = [
+    "production",
+    "staging",
+    "main",
+    "pre-dev",
+    "pre-staging",
+    "feat/jobpage01",
+  ].includes(branch);
   const isHardenedMode = ["production", "staging"].includes(mode);
   const hasBranchInfo = !!branch;
   const isHardened = isHardenedMode && (!hasBranchInfo || isHardenedBranch);
