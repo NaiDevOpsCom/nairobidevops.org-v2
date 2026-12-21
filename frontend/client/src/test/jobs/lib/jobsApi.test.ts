@@ -4,10 +4,12 @@ import { DEFAULT_FILTERS, isAfricaFriendly, toggleIn } from "@/lib/jobFilters";
 import {
   API_BASE,
   ApiError,
+  type JobFilters,
   SAVED_RESULTS_TTL_MS,
   buildQueryString,
   fetchJobs,
   loadSavedResults,
+  normalizeFilters,
   parseJobsResponse,
   resolveApiBase,
   saveResults,
@@ -53,6 +55,95 @@ describe("buildQueryString", () => {
     expect(params.get("eligibility")).toBe("africa_based");
     expect(params.get("sort")).toBe("closing_soon");
     expect(params.get("page")).toBe("3");
+  });
+
+  it("sends experience, posted_within and relevance with the exact param names", () => {
+    const qs = buildQueryString({
+      ...DEFAULT_FILTERS,
+      q: "sre",
+      experience: "senior",
+      posted_within: "7d",
+      sort: "relevance",
+    });
+    const params = new URLSearchParams(qs);
+    expect(params.get("experience")).toBe("senior");
+    expect(params.get("posted_within")).toBe("7d");
+    expect(params.get("sort")).toBe("relevance");
+    expect(params.has("experience")).toBe(true);
+    expect(params.has("posted_within")).toBe(true);
+  });
+
+  it("omits empty experience and posted_within", () => {
+    const qs = buildQueryString({ ...DEFAULT_FILTERS, experience: "", posted_within: "" });
+    expect(qs).toBe("page=1&per_page=20");
+  });
+
+  it("sends the unspecified experience value through unchanged", () => {
+    const qs = buildQueryString({ ...DEFAULT_FILTERS, experience: "unspecified" });
+    expect(new URLSearchParams(qs).get("experience")).toBe("unspecified");
+  });
+
+  it("clamps role_type to the API's 10-value cap", () => {
+    const roles = Array.from({ length: 13 }, (_, i) => `Role ${i + 1}`);
+    const qs = buildQueryString({ ...DEFAULT_FILTERS, role_type: roles });
+    expect(new URLSearchParams(qs).get("role_type")).toBe(roles.slice(0, 10).join(","));
+  });
+});
+
+describe("normalizeFilters", () => {
+  it("keeps valid values and defaults invalid or missing ones", () => {
+    const normalized = normalizeFilters({
+      ...DEFAULT_FILTERS,
+      q: "k8s",
+      experience: "lead",
+      posted_within: "24h",
+      sort: "relevance",
+    });
+    expect(normalized).toMatchObject({
+      q: "k8s",
+      experience: "lead",
+      posted_within: "24h",
+      sort: "relevance",
+    });
+
+    const invalid = normalizeFilters({
+      ...DEFAULT_FILTERS,
+      experience: "principal" as never,
+      posted_within: "1y" as never,
+      sort: "random" as never,
+    });
+    expect(invalid).toMatchObject({ experience: "", posted_within: "", sort: "newest" });
+  });
+
+  it("defaults omitted or undefined experience, posted_within and sort", () => {
+    const omitted: Partial<JobFilters> = { ...DEFAULT_FILTERS };
+    delete omitted.experience;
+    delete omitted.posted_within;
+    delete omitted.sort;
+
+    expect(normalizeFilters(omitted as JobFilters)).toMatchObject({
+      experience: "",
+      posted_within: "",
+      sort: "newest",
+    });
+
+    const undefinedValues = {
+      ...DEFAULT_FILTERS,
+      experience: undefined,
+      posted_within: undefined,
+      sort: undefined,
+    } as unknown as JobFilters;
+    expect(normalizeFilters(undefinedValues)).toMatchObject({
+      experience: "",
+      posted_within: "",
+      sort: "newest",
+    });
+
+    // The request carries none of the three when they were absent/undefined.
+    const params = new URLSearchParams(buildQueryString(undefinedValues));
+    expect(params.has("experience")).toBe(false);
+    expect(params.has("posted_within")).toBe(false);
+    expect(params.has("sort")).toBe(false);
   });
 });
 
@@ -284,6 +375,19 @@ describe("parseJobsResponse", () => {
       jobs: [{ ...job, tags: ["kubernetes", 42, null, { a: 1 }, "aws"] }],
     });
     expect(parsed.jobs[0].tags).toEqual(["kubernetes", "aws"]);
+  });
+
+  it("normalises experience_level to a string when present", () => {
+    const withLevel = parseJobsResponse({
+      ...envelope,
+      jobs: [{ ...job, experience_level: "senior" }],
+    });
+    const withJunk = parseJobsResponse({
+      ...envelope,
+      jobs: [{ ...job, experience_level: 42 }],
+    });
+    expect(withLevel.jobs[0].experience_level).toBe("senior");
+    expect(withJunk.jobs[0].experience_level).toBeUndefined();
   });
 
   it("drops source entries that cannot be named and defaults facets to an object", () => {

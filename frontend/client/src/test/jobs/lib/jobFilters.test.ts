@@ -4,13 +4,17 @@ import {
   AFRICA_FRIENDLY,
   DEFAULT_FILTERS,
   ELIGIBILITY_OPTIONS,
+  EXPERIENCE_OPTIONS,
   LOCATION_OPTIONS,
-  ROLE_OPTIONS,
+  MAX_ROLE_FILTERS,
+  POSTED_WITHIN_OPTIONS,
   SORT_OPTIONS,
   TRACK_OPTIONS,
   countActiveFilters,
   isAfricaFriendly,
+  roleOptionsFromFacets,
   toggleIn,
+  visibleSortOptions,
 } from "@/lib/jobFilters";
 
 describe("countActiveFilters", () => {
@@ -21,7 +25,7 @@ describe("countActiveFilters", () => {
     ).toBe(0);
   });
 
-  it("adds up every selection across all four groups", () => {
+  it("adds up every selection across all groups", () => {
     expect(
       countActiveFilters({
         ...DEFAULT_FILTERS,
@@ -29,28 +33,91 @@ describe("countActiveFilters", () => {
         role_type: ["SRE"],
         location_type: ["africa_remote"],
         eligibility: ["africa_based", "open_worldwide"],
+        experience: "senior",
+        posted_within: "7d",
       })
-    ).toBe(6);
+    ).toBe(8);
+  });
+
+  it("counts each of the new single-select filters once", () => {
+    expect(countActiveFilters({ ...DEFAULT_FILTERS, experience: "junior" })).toBe(1);
+    expect(countActiveFilters({ ...DEFAULT_FILTERS, posted_within: "24h" })).toBe(1);
   });
 });
 
 describe("option lists", () => {
-  it("never offers Restricted: it is only reachable through an explicit link", () => {
-    expect(ELIGIBILITY_OPTIONS.map((o) => o.value)).not.toContain("restricted");
+  it("offers Restricted with a clear label, off by default", () => {
+    expect(ELIGIBILITY_OPTIONS).toContainEqual({
+      label: "Restricted (not open to Africa)",
+      value: "restricted",
+    });
+    expect(DEFAULT_FILTERS.eligibility).toEqual([]);
+  });
+
+  it("offers Unspecified as an experience option", () => {
+    expect(EXPERIENCE_OPTIONS).toContainEqual({ label: "Unspecified", value: "unspecified" });
   });
 
   it("keeps value lists free of duplicates so a checkbox maps to one filter", () => {
-    for (const options of [TRACK_OPTIONS, LOCATION_OPTIONS, ELIGIBILITY_OPTIONS, SORT_OPTIONS]) {
+    for (const options of [
+      TRACK_OPTIONS,
+      LOCATION_OPTIONS,
+      ELIGIBILITY_OPTIONS,
+      EXPERIENCE_OPTIONS,
+      POSTED_WITHIN_OPTIONS,
+      SORT_OPTIONS,
+    ]) {
       const values = options.map((o) => o.value);
       expect(new Set(values).size).toBe(values.length);
     }
-    expect(new Set(ROLE_OPTIONS).size).toBe(ROLE_OPTIONS.length);
+  });
+});
+
+describe("role filter cap", () => {
+  it("matches the API's documented 10-value limit", () => {
+    expect(MAX_ROLE_FILTERS).toBe(10);
+  });
+});
+
+describe("roleOptionsFromFacets", () => {
+  it("returns sorted, deduped role names, excluding Uncategorised", () => {
+    expect(
+      roleOptionsFromFacets(
+        { role_type: { SRE: 3, "Cloud Engineer": 2, Uncategorised: 1, "AI/ML Engineer": 4 } },
+        []
+      )
+    ).toEqual(["AI/ML Engineer", "Cloud Engineer", "SRE"]);
   });
 
-  it("has a role option for every role type the contract documents", () => {
-    expect(ROLE_OPTIONS).toEqual(
-      expect.arrayContaining(["DevOps Engineer", "SRE", "Security", "Sysadmin"])
-    );
+  it("keeps selected values even when facets lack them", () => {
+    expect(roleOptionsFromFacets({ role_type: { SRE: 1 } }, ["Legacy Role", "SRE"])).toEqual([
+      "Legacy Role",
+      "SRE",
+    ]);
+  });
+
+  it("returns only selected values when facets are empty", () => {
+    expect(roleOptionsFromFacets({}, ["SRE"])).toEqual(["SRE"]);
+    expect(roleOptionsFromFacets({}, [])).toEqual([]);
+  });
+});
+
+describe("visibleSortOptions", () => {
+  it("offers the three base sorts without a query", () => {
+    expect(visibleSortOptions(false).map((o) => o.value)).toEqual([
+      "newest",
+      "closing_soon",
+      "salary_desc",
+    ]);
+  });
+
+  it("adds Relevance only when a query is present", () => {
+    expect(visibleSortOptions(true).map((o) => o.value)).toEqual([
+      "newest",
+      "closing_soon",
+      "salary_desc",
+      "relevance",
+    ]);
   });
 });
 

@@ -29,6 +29,7 @@ on:
     branches:
       - main
       - pre-staging
+      - feat/jobpage01
 
 jobs:
   security-scan:

@@ -63,6 +63,8 @@ Key directories:
 
 The `backend/` directory contains the Django jobs backend scaffold. See [`backend/README.md`](./backend/README.md) for the full setup, architecture, model, and quality-gate details.
 
+- **Product reference**: [`docs/ndc-jobs-prd-v5_0.md`](./docs/ndc-jobs-prd-v5_0.md) (PRD v5.0, supersedes v4.1) and [`docs/jobs-api-contract.md`](./docs/jobs-api-contract.md) define the jobs-board product behaviour and API contract.
+
 - **Stack**: Python 3.12, Django 5.2, MySQL 8.0 (`utf8mb4`, strict mode), PyMySQL
 - **Implemented**: settings for `local`/`staging`/`production`, `/job` mount parity, models and migrations, role classifier, eligibility rules, `MonitoredCommand` utilities, `/job/health` endpoint
 - **Not yet implemented**: collectors, ingest pipeline, real public jobs API, job pages (L4a, L7 onwards)

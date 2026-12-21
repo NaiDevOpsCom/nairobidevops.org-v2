@@ -25,10 +25,10 @@ import {
   AFRICA_FRIENDLY,
   DEFAULT_FILTERS,
   LOCATION_OPTIONS,
-  SORT_OPTIONS,
   countActiveFilters,
   isAfricaFriendly,
   toggleIn,
+  visibleSortOptions,
 } from "@/lib/jobFilters";
 
 function statNumber(id: string, fallback: string): string {
@@ -57,6 +57,16 @@ export default function Jobs() {
   // Callers reset `page` to 1 in every patch except pagination itself.
   const patchFilters = useCallback((patch: Partial<JobFilters>) => {
     setFilters((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  // Relevance is only offered while a query exists, so an empty query must never
+  // keep it selected. Only query changes touch `sort`; other patches leave it be.
+  const patchQuery = useCallback((q: string) => {
+    setFilters((prev) => {
+      const next: JobFilters = { ...prev, q, page: 1 };
+      if (q.trim() === "") next.sort = "newest";
+      return next;
+    });
   }, []);
 
   const clearFilters = useCallback(() => setFilters(DEFAULT_FILTERS), []);
@@ -123,14 +133,14 @@ export default function Jobs() {
                 type="search"
                 value={filters.q}
                 maxLength={100}
-                onChange={(e) => patchFilters({ q: e.target.value, page: 1 })}
+                onChange={(e) => patchQuery(e.target.value)}
                 placeholder="Search roles, companies, or technologies…"
                 aria-label="Search jobs"
                 className="w-full pl-10 pr-10 py-3 bg-card border border-border rounded-lg text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:ring-offset-background text-sm transition-all"
               />
               {filters.q && (
                 <button
-                  onClick={() => patchFilters({ q: "", page: 1 })}
+                  onClick={() => patchQuery("")}
                   className="absolute inset-y-0 right-3 my-auto text-muted-foreground hover:text-foreground"
                   aria-label="Clear search"
                 >
@@ -230,7 +240,7 @@ export default function Jobs() {
               }
               className="bg-card text-foreground border border-border rounded-md pl-3 pr-8 py-1.5 text-sm appearance-none focus:outline-none focus:ring-2 focus:ring-ring"
             >
-              {SORT_OPTIONS.map((o) => (
+              {visibleSortOptions(filters.q.trim().length > 0).map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
                 </option>
@@ -302,7 +312,7 @@ export default function Jobs() {
                     }
                     className="bg-card text-foreground border border-border rounded-md pl-3 pr-8 py-1.5 text-sm appearance-none focus:outline-none focus:ring-2 focus:ring-ring"
                   >
-                    {SORT_OPTIONS.map((o) => (
+                    {visibleSortOptions(filters.q.trim().length > 0).map((o) => (
                       <option key={o.value} value={o.value}>
                         {o.label}
                       </option>

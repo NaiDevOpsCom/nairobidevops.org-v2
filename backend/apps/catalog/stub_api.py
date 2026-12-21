@@ -19,10 +19,19 @@ from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, JsonRes
 from django.utils import timezone
 from django.views.decorators.http import require_GET
 
+from apps.ingest.classify import classify_experience
+
 TRACKS = {"core", "security", "software", "data_ai", "product", "qa"}
 ELIGIBILITIES = {"africa_based", "open_worldwide", "unclear", "restricted"}
 LOCATION_TYPES = {"africa_remote", "africa_onsite", "international_remote"}
-SORTS = {"newest", "closing_soon", "salary_desc"}
+EXPERIENCES = {"junior", "senior", "lead", "unspecified"}
+POSTED_WITHIN = {"24h", "7d", "30d"}
+POSTED_WITHIN_DELTAS = {
+    "24h": timedelta(hours=24),
+    "7d": timedelta(days=7),
+    "30d": timedelta(days=30),
+}
+SORTS = {"newest", "closing_soon", "salary_desc", "relevance"}
 DEFAULT_VISIBLE = {"africa_based", "open_worldwide", "unclear"}  # restricted is opt-in
 
 MAX_PER_PAGE = 50
@@ -45,6 +54,7 @@ class BadRequest(ValueError):
 # (id, title, company, role_type, track, location_type, location_detail, eligibility,
 #  evidence, verified, (salary_min, salary_max, currency, period), tags, source,
 #  hours_ago, closes_in_days, featured, apply_url)
+# experience_level is derived from the title via apps.ingest.classify.classify_experience.
 _SEED: list[tuple[Any, ...]] = [
     (
         1,
@@ -329,6 +339,7 @@ def _build(now: datetime) -> list[dict[str, Any]]:
                 "title": title,
                 "company": company,
                 "role_type": role,
+                "experience_level": classify_experience(title),
                 "track": track,
                 "location_type": loc,
                 "location_detail": detail,
@@ -364,6 +375,19 @@ def _csv(request: HttpRequest, name: str, allowed: set[str]) -> list[str]:
     if bad:
         raise BadRequest(f"{name}: unknown value {bad[0]!r}")
     return values
+
+
+def _single(request: HttpRequest, name: str, allowed: set[str]) -> str | None:
+    """Validate a single-valued enum query param. Empty/absent means no filter."""
+    raw = request.GET.get(name)
+    if raw is None:
+        return None
+    value = raw.strip()
+    if not value:
+        return None
+    if value not in allowed:
+        raise BadRequest(f"{name}: unknown value {value!r}")
+    return value
 
 
 def _int(request: HttpRequest, name: str, default: int) -> int:
@@ -403,6 +427,8 @@ def jobs(request: HttpRequest) -> JsonResponse:
         roles = _csv(request, "role_type", set())
         locs = _csv(request, "location_type", LOCATION_TYPES)
         eligs = _csv(request, "eligibility", ELIGIBILITIES)
+        experience = _single(request, "experience", EXPERIENCES)
+        posted_within = _single(request, "posted_within", POSTED_WITHIN)
         sort = request.GET.get("sort", "newest")
         if sort not in SORTS:
             raise BadRequest(f"sort: unknown value {sort!r}")
@@ -431,7 +457,26 @@ def jobs(request: HttpRequest) -> JsonResponse:
         return True
 
     matched = [j for j in pool if matches(j)]
-    if sort == "closing_soon":
+    if experience is not None:
+        matched = [j for j in matched if j["experience_level"] == experience]
+    if posted_within is not None:
+        cutoff = (now - POSTED_WITHIN_DELTAS[posted_within]).isoformat()
+        matched = [j for j in matched if j["posted_at"] >= cutoff]
+
+    if sort == "relevance" and q:
+        def relevance(job: dict[str, Any]) -> int:
+            score = 0
+            if q in job["title"].lower():
+                score += 3
+            if q in job["company"].lower():
+                score += 2
+            if any(q in tag.lower() for tag in job["tags"]):
+                score += 1
+            return score
+
+        # Higher score first; ties fall back to newest.
+        matched.sort(key=lambda j: (relevance(j), j["posted_at"]), reverse=True)
+    elif sort == "closing_soon":
         matched.sort(key=lambda j: (j["closes_at"] is None, j["closes_at"] or "", j["posted_at"]))
     elif sort == "salary_desc":
         matched.sort(key=_salary_key, reverse=True)

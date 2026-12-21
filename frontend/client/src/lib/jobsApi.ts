@@ -3,25 +3,24 @@
 // Types, request building, response validation and the saved-results cache for the
 // Django job API. Contract: docs/jobs-api-contract.md. No React in this file.
 
+import { MAX_ROLE_FILTERS } from "@/lib/jobFilters";
+
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 export type LocationType = "africa_remote" | "africa_onsite" | "international_remote";
 
-export type SortOption = "newest" | "closing_soon" | "salary_desc";
+export type SortOption = "newest" | "closing_soon" | "salary_desc" | "relevance";
 
 export type Track = "core" | "security" | "software" | "data_ai" | "product" | "qa";
 
 export type Eligibility = "africa_based" | "open_worldwide" | "unclear" | "restricted";
 
-export type RoleType =
-  | "DevOps Engineer"
-  | "SRE"
-  | "Cloud Architect"
-  | "Platform Engineering"
-  | "Security"
-  | "Backend Engineer"
-  | "Frontend Engineer"
-  | "Sysadmin";
+export type Experience = "junior" | "senior" | "lead" | "unspecified";
+
+export type PostedWithin = "24h" | "7d" | "30d";
+
+/** Role names are classifier-defined strings from `facets.role_type`, not a fixed frontend enum. */
+export type RoleType = string;
 
 export interface Job {
   id: number;
@@ -34,7 +33,7 @@ export interface Job {
   is_affiliate: boolean;
   title: string;
   company: string;
-  role_type: RoleType | (string & {});
+  role_type: RoleType;
   track: Track;
   location_type: LocationType | null;
   location_detail: string | null;
@@ -54,6 +53,7 @@ export interface Job {
   closes_at: string | null;
   days_remaining: number | null;
   is_featured: boolean;
+  experience_level?: string;
 }
 
 export interface JobFilters {
@@ -64,6 +64,8 @@ export interface JobFilters {
   location_type: LocationType[];
   /** Empty means the API default: Africa-based, Open worldwide and Unclear (Restricted hidden) */
   eligibility: Eligibility[];
+  experience: Experience | "";
+  posted_within: PostedWithin | "";
   sort: SortOption;
   /** 1-indexed. Owned by the caller; the hook never changes it. */
   page: number;
@@ -120,20 +122,50 @@ export function resolveApiBase(raw: string | undefined = import.meta.env.VITE_AP
 
 export const API_BASE = resolveApiBase();
 
+function normalizeEnum<T extends string>(value: unknown, allowed: readonly T[]): T | "" {
+  return typeof value === "string" && (allowed as readonly string[]).includes(value)
+    ? (value as T)
+    : "";
+}
+
+function normalizeSort(value: unknown): SortOption {
+  return typeof value === "string" && (SORT_OPTIONS as readonly string[]).includes(value)
+    ? (value as SortOption)
+    : "newest";
+}
+
+/** Validate filter values; invalid/missing become empty/defaults. */
+export function normalizeFilters(filters: JobFilters): JobFilters {
+  return {
+    ...filters,
+    q: typeof filters.q === "string" ? filters.q : "",
+    experience: normalizeEnum(filters.experience, EXPERIENCES) as Experience | "",
+    posted_within: normalizeEnum(filters.posted_within, POSTED_WITHIN_VALUES) as PostedWithin | "",
+    sort: normalizeSort(filters.sort),
+  };
+}
+
 /** Only params with a value are sent, and the array order is stable so it can key a cache. */
 export function buildQueryString(filters: JobFilters): string {
+  const normalized = normalizeFilters(filters);
   const params = new URLSearchParams();
-  const q = filters.q.trim();
+  const q = normalized.q.trim();
   if (q) params.set("q", q);
-  if (filters.track.length > 0) params.set("track", filters.track.join(","));
-  if (filters.role_type.length > 0) params.set("role_type", filters.role_type.join(","));
-  if (filters.location_type.length > 0) {
-    params.set("location_type", filters.location_type.join(","));
+  if (normalized.track.length > 0) params.set("track", normalized.track.join(","));
+  // The API caps this CSV at 10 values; keep the request within the documented contract.
+  if (normalized.role_type.length > 0) {
+    params.set("role_type", normalized.role_type.slice(0, MAX_ROLE_FILTERS).join(","));
   }
-  if (filters.eligibility.length > 0) params.set("eligibility", filters.eligibility.join(","));
-  if (filters.sort !== "newest") params.set("sort", filters.sort);
-  params.set("page", String(filters.page));
-  params.set("per_page", String(filters.per_page));
+  if (normalized.location_type.length > 0) {
+    params.set("location_type", normalized.location_type.join(","));
+  }
+  if (normalized.eligibility.length > 0)
+    params.set("eligibility", normalized.eligibility.join(","));
+  if (normalized.experience) params.set("experience", normalized.experience);
+  if (normalized.posted_within) params.set("posted_within", normalized.posted_within);
+  if (normalized.sort !== "newest") params.set("sort", normalized.sort);
+  params.set("page", String(normalized.page));
+  params.set("per_page", String(normalized.per_page));
   return params.toString();
 }
 
@@ -175,6 +207,9 @@ const LOCATION_TYPES: readonly string[] = [
   "africa_onsite",
   "international_remote",
 ];
+const EXPERIENCES: readonly string[] = ["junior", "senior", "lead", "unspecified"];
+const POSTED_WITHIN_VALUES: readonly string[] = ["24h", "7d", "30d"];
+const SORT_OPTIONS: readonly string[] = ["newest", "closing_soon", "salary_desc", "relevance"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -246,6 +281,7 @@ function normalizeJob(value: unknown): Job | null {
     closes_at: typeof value.closes_at === "string" ? value.closes_at : null,
     days_remaining: asNumberOrNull(value.days_remaining),
     is_featured: asBoolean(value.is_featured),
+    experience_level: asString(value.experience_level) || undefined,
   };
 }
 

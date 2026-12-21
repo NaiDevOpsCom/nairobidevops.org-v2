@@ -12,7 +12,7 @@ The listing page, `useJobs` hook and components were rewritten against the API c
 - [x] Track and eligibility filters, Verified and eligibility badges, initials avatars, affiliate disclosure, degraded-source banner, `motion-safe:` on the pulse
 - [x] Vite proxy for `/job` using a regex key so `/jobs` stays React
 - [ ] Check every `client/.env*` file: `VITE_API_URL` must be unset or `/job/api` (an old PHP value breaks the listing silently)
-- [ ] Grep for other users of the removed `africa_friendly`, `experience_level`, `affiliate_apply_url`, `company_logo_url` fields and the old `?action=jobs` URL
+- [ ] Grep for legacy PHP-era users of `africa_friendly`, `affiliate_apply_url`, `company_logo_url` and the old `?action=jobs` URL. The new backend-derived `experience_level` field approved in #521 is intentional and must not be removed
 - [ ] Run `tsc --noEmit`, ESLint and Prettier on the real repository and fix anything the sandbox could not see
 - [ ] Switch to the real API once L11A lands and remove the `?_stub=` test helpers from any docs
 - [ ] Confirm `/jobs` renders with real data end to end

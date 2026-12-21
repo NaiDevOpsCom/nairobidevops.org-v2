@@ -331,4 +331,83 @@ describe("jobs page: filter interactions", () => {
 
     expect(latestFilters()).toMatchObject({ sort: "salary_desc", page: 1 });
   });
+
+  it("offers Relevance only when a query is present, in both sort selects", async () => {
+    const { container } = await mount(<Jobs />);
+    const desktop = container.querySelector("#sort-desktop") as HTMLSelectElement;
+    const mobile = container.querySelector("#sort-mobile") as HTMLSelectElement;
+
+    expect([...desktop.options].map((o) => o.value)).not.toContain("relevance");
+    expect([...mobile.options].map((o) => o.value)).not.toContain("relevance");
+
+    const search = container.querySelector('input[type="search"]') as HTMLInputElement;
+    await typeInto(search, "sre");
+
+    expect([...desktop.options].map((o) => o.value)).toContain("relevance");
+    expect([...mobile.options].map((o) => o.value)).toContain("relevance");
+  });
+
+  it("resets a relevance sort to newest when the clear-search button empties the query", async () => {
+    const { container } = await mount(<Jobs />);
+    const search = container.querySelector('input[type="search"]') as HTMLInputElement;
+
+    await typeInto(search, "sre");
+    await chooseOption(container.querySelector("#sort-desktop") as HTMLSelectElement, "relevance");
+    expect(latestFilters()).toMatchObject({ q: "sre", sort: "relevance" });
+
+    await click(container.querySelector('[aria-label="Clear search"]'));
+
+    expect(latestFilters()).toMatchObject({ q: "", sort: "newest", page: 1 });
+    expect(
+      [...(container.querySelector("#sort-desktop") as HTMLSelectElement).options].map(
+        (o) => o.value
+      )
+    ).not.toContain("relevance");
+  });
+
+  it("keeps relevance for non-empty query edits but drops it when typing empties the query", async () => {
+    const { container } = await mount(<Jobs />);
+    const search = container.querySelector('input[type="search"]') as HTMLInputElement;
+
+    await typeInto(search, "sre");
+    await chooseOption(container.querySelector("#sort-desktop") as HTMLSelectElement, "relevance");
+
+    await typeInto(search, "sre devops");
+    expect(latestFilters()).toMatchObject({ q: "sre devops", sort: "relevance" });
+
+    await typeInto(search, "");
+    expect(latestFilters()).toMatchObject({ q: "", sort: "newest", page: 1 });
+  });
+
+  it("toggles a role provided by the API facets", async () => {
+    useJobsMock.mockReturnValue(
+      result({ facets: { role_type: { "Cloud Engineer": 2, "AI/ML Engineer": 1 } } })
+    );
+    const { container } = await mount(<Jobs />);
+
+    const label = [...container.querySelectorAll('label[for^="sidebar-"]')].find((l) =>
+      (l.textContent ?? "").includes("Cloud Engineer")
+    );
+    expect(label).toBeTruthy();
+    await click(label!.querySelector('[role="checkbox"]'));
+
+    expect(latestFilters()).toMatchObject({ role_type: ["Cloud Engineer"], page: 1 });
+  });
+
+  it("counts the new experience and posted-within filters in the active total", async () => {
+    const { container } = await mount(<Jobs />);
+
+    await chooseOption(
+      container.querySelector("#sidebar-experience") as HTMLSelectElement,
+      "senior"
+    );
+    expect(text(container)).toContain("1 active");
+
+    await chooseOption(
+      container.querySelector("#sidebar-posted-within") as HTMLSelectElement,
+      "30d"
+    );
+    expect(text(container)).toContain("2 active");
+    expect(latestFilters()).toMatchObject({ experience: "senior", posted_within: "30d", page: 1 });
+  });
 });
