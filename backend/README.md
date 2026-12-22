@@ -1,8 +1,8 @@
 # NDC Jobs Backend (Django)
 
-Task Plan v3.1 steps **L1 to L6**: settings, mount parity, models and migrations, the role
+Task Plan steps **L1 to L6**: settings, mount parity, models and migrations, the role
 classifier and the eligibility rules. Collectors, pipeline, the real API and pages are not here
-yet (L4a and L7 onwards). Source of truth: System Design v2.1, Task Plan v3.1.
+yet (L4a and L7 onwards). Source of truth: `docs/system-design.md`, `docs/task-plan.md`.
 
 ## What is in the scaffold
 
@@ -76,14 +76,18 @@ In `frontend/vite.config.ts`, inside `server`:
 ```ts
 server: {
   proxy: {
-    "/job": {
+    // Regex key mirrors Apache's ^/?job(/|$) rule: "/jobs" stays React.
+    "^/job(/|$)": {
       target: "http://127.0.0.1:8000",
-      changeOrigin: true,
+      changeOrigin: false,
       rewrite: (path) => path.replace(/^\/job/, ""),
     },
   },
 },
 ```
+
+A plain `"/job"` key would also capture `/jobs`, the React listing. See `docs/task-plan.md` L3
+and `docs/system-design.md` section 3.
 
 Then run the frontend as usual and check **through the proxy**:
 
