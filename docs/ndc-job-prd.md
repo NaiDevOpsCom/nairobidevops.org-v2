@@ -138,7 +138,7 @@ One classifier, `classify_role(title)` in `apps/ingest/classify.py`, decides rol
 | FR-K2 | Positive matches use word-boundary regexes, never bare substrings (a legacy bare `'eit '` substring entry was a bug) |
 | FR-K3 | Default for unmatched titles is `Uncategorised`, never a DevOps-adjacent type (a past bug promoted every unmatched title to DevOps Engineer and let civil engineers and sales reps into the digest) |
 | FR-K4 | A misclassified title is fixed by adding the term to the block list in `classify.py` plus a regression test, never by filtering inside a source adapter |
-| FR-K5 | Role values must match the frontend `RoleType` union, including `Uncategorised` |
+| FR-K5 | Role values are classifier-defined strings from `facets.role_type`; the frontend `RoleType` is `string`, not a fixed union, and `Uncategorised` is internal only (never a public filter value) |
 | FR-K6 | The first 100 labelled jobs are hand-reviewed and become the golden test set. Target accuracy above 95% |
 
 Regression tests are mandatory for: civil engineer, sales engineer, director titles, AI research, Oracle finance, Shopify, React Native, web designer, and the legacy bare `'eit '` substring.
@@ -216,7 +216,7 @@ A source can return HTTP 200 with half its list. Every run is checked **before**
 | Reject ratio | More than 20% of fetched records rejected, or the response key or field set differs from the saved shape |
 | Mass expiry | The run would mark more than 30% of the source's active postings gone |
 
-When any check trips: the run is stored with `anomaly` set and `complete = false`, nothing expires, an alert is sent, and the source shows as degraded in the admin. A human re-runs it or accepts it with `sync_source <slug> --accept-anomaly <run_id>`. Sources with fewer than 10 active postings are exempt from the count check.
+When any check trips: the run is stored with `anomaly` set and `complete = false`, nothing expires, an alert is sent, and the source shows as degraded in the admin. A human re-runs it or accepts it with `sync_source <slug> --accept-anomaly <run_id>`, which records `accepted_by` and marks that run accepted so its `would_expire` deletions are executed exactly once under the admin's audit trail. Sources with fewer than 10 active postings are exempt from the count check.
 
 ### De-duplication
 
@@ -290,7 +290,7 @@ Keep the existing listing, filters, dark design and `useJobs` approach. Paginate
 | FR-S3 | **No lost submissions.** A submission is stored before any email is attempted. Confirmation and decision emails go through the `email_outbox` with retries; a permanently failing email appears in the admin queue for manual resend |
 | FR-S4 | Abuse limits: 3 submissions an hour and 10 a day per visitor key; honeypot field; always lands in `pending_review` |
 | FR-S5 | Admin auto-flags: apply domain differs from email domain, URL shorteners, blocklisted words, duplicates |
-| FR-S6 | The contact email is never shown publicly and is deleted 90 days after the decision |
+| FR-S6 | The contact name and contact email are private (never shown publicly), are classified as personal data, and are deleted 90 days after the decision through the automated privacy deletion flow; both are included in subject-access/export responses |
 
 #### 8.5.1 Submission fields (Proposed)
 
@@ -300,8 +300,8 @@ Confirm this list before building the form (open question O-10).
 |---|---|---|---|
 | 1 | Company name | text | yes |
 | 2 | Company website | URL | yes |
-| 3 | Contact name | text | yes |
-| 4 | Contact email | email | yes (never public) |
+| 3 | Contact name | text | yes (private; 90-day deletion) |
+| 4 | Contact email | email | yes (private; 90-day deletion) |
 | 5 | Job title | text | yes |
 | 6 | Track / role type | select | yes |
 | 7 | Location type | select | yes |
@@ -362,8 +362,8 @@ Confirm this list before building the form (open question O-10).
 | Closed job page | Notice for 5 days, then HTTP 410 |
 | Description and raw payload | Stripped 30 days after expiry |
 | Tombstone (id, slug, title, company, dates) | Kept 12 months |
-| Employer contact email | Deleted 90 days after the decision |
-| Sent `email_outbox` rows | 30 days |
+| Employer contact name and contact email (personal data) | Never public; deleted 90 days after the decision by the automated privacy erasure flow; both included in subject-access/export responses |
+| Sent `email_outbox` rows | 30 days (`to_email` cleared at the 90-day employer deadline) |
 | `notification` and `sync_run` | 90 days |
 | `rate_limit_hit` | 24 hours |
 | Counters | Rolled up monthly |
@@ -399,7 +399,7 @@ Schema changes go only through Django migrations committed to git, **expand-then
 | `page` | 1 to 200 |
 | `per_page` | Default 20, **maximum 50** (a request for 1000 returns 50) |
 
-Out-of-range values are clamped, not errors; malformed values return 400. Unknown parameters are ignored. Search uses FULLTEXT; terms shorter than the FULLTEXT minimum fall back to `LIKE` on title and company only, with no leading wildcard on description.
+Out-of-range values are clamped, not errors; malformed values return 400. Unknown parameters are ignored. `q` searches title, company and description using FULLTEXT (`job_search_ft`; tags are not indexed). Terms shorter than the FULLTEXT minimum (3 characters) fall back to `LIKE` on title and company only, with no leading wildcard on description; the fallback orders by `posted_at` descending. For `sort=relevance`, order by FULLTEXT score descending, then `posted_at` descending; without `q`, `relevance` falls back to `newest`.
 
 ### Job object (listing item)
 
@@ -409,14 +409,15 @@ Out-of-range values are clamped, not errors; malformed values return 400. Unknow
   "slug": "senior-sre-acme-k3f9a",
   "title": "Senior SRE",
   "company": "Acme",
-  "company_initials": "AC",
   "track": "core",
   "role_type": "SRE",
+  "experience_level": "senior",
   "location_type": "africa_remote",
   "location_detail": "Kenya",
   "eligibility": "africa_based",
-  "eligibility_evidence": { "phrase": "Nairobi", "field": "location" },
+  "eligibility_evidence": "Nairobi (location)",
   "verified": false,
+  "is_affiliate": true,
   "is_featured": false,
   "salary_min": 4000,
   "salary_max": 6000,
@@ -426,11 +427,13 @@ Out-of-range values are clamped, not errors; malformed values return 400. Unknow
   "posted_at": "2026-12-18T09:00:00Z",
   "closes_at": null,
   "days_remaining": null,
-  "source": "remotive",
+  "source": "Remotive",
   "page_path": "/job/senior-sre-acme-k3f9a",
   "apply_path": "/job/out/1234"
 }
 ```
+
+`is_affiliate` drives the "Affiliate link" disclosure beside Apply; `eligibility_evidence` is a string or null (the phrase and field are kept separately in the database per FR-E1).
 
 ### Envelope
 
@@ -441,13 +444,13 @@ Out-of-range values are clamped, not errors; malformed values return 400. Unknow
   "page": 1,
   "per_page": 20,
   "total_pages": 5,
-  "stats": { "open_count": 87, "closing_this_week": 6, "last_synced": "2026-12-20T10:02:11Z" },
+  "stats": { "open_count": 87, "closing_this_week": 6, "last_synced_at": "2026-12-20T10:02:11Z" },
   "facets": { "track": {"core": 31}, "role_type": {"SRE": 12}, "location_type": {"africa_remote": 22}, "eligibility": {"open_worldwide": 40} },
-  "source_status": [ { "slug": "remotive", "state": "ok", "last_complete_run": "2026-12-20T10:02:11Z" } ]
+  "source_status": [ { "slug": "remotive", "name": "Remotive", "status": "ok", "last_success_at": "2026-12-20T10:02:11Z" } ]
 }
 ```
 
-Notes: `source` is a plain string (not an object); "last synced" is derived at render time from `stats.last_synced`; `source_status.state` is `ok`, `degraded` or `unavailable` and drives the per-source banner. Salary period values must be reconciled with the frontend (`annual` shows "yr", anything else "mo").
+Notes: field names follow `docs/jobs-api-contract.md` v0.3. `source` is a plain string (not an object), never a slug; "last synced" is derived at render time from `stats.last_synced_at`; `source_status[].status` is `ok`, `degraded` or `down` and drives the per-source banner. Salary period values must be reconciled with the frontend (`annual` shows "yr", anything else "mo").
 
 ---
 
@@ -610,7 +613,7 @@ The existing `jobs.tsx` is the starting point. It keeps its layout and dark desi
 | 10 | Only role type, location type and Africa-friendly filters | Add track, eligibility (default hides Restricted), experience level, posted-within; keep Africa-friendly as derived | FR-L2 |
 | 11 | Africa-friendly shown as a boolean badge | Eligibility badge (four labels) plus separate Verified badge | FR-C3, FR-E3 |
 | 12 | `job.source` accessed as a value while the Job type may be an object | `source` is a string; render "via {source}" | section 10 |
-| 13 | "Last synced" comes from the hook as a string | Derive from `stats.last_synced` at render time | section 10 |
+| 13 | "Last synced" comes from the hook as a string | Derive from `stats.last_synced_at` at render time | section 10 |
 | 14 | Salary always shows a dollar-sign icon even for non-USD | Currency-neutral icon (or none); symbol comes from the currency map | FR-C4 |
 | 15 | No per-source health UI | Banner driven by `source_status` | FR-L7 |
 | 16 | Page owns the filter state but `useJobs` owns paging via `setPage` | Page owned by the caller; hook is a pure fetcher with `refetch` | section 10 |
@@ -708,7 +711,7 @@ Visitor numbers are indicative: GA under-counts, and internal counters measure v
 ## 21. Glossary
 
 - **Track:** one of six groupings (Core, Security, Software, Data & AI, Product, QA) assigned by `classify_role()`.
-- **Role type:** the specific title family within a track, matching the frontend `RoleType` union.
+- **Role type:** the specific title family within a track, a classifier-defined string (frontend `RoleType = string`); `Uncategorised` is internal and never public.
 - **Eligibility:** a four-label judgement of whether a role hires from Africa, with stored evidence.
 - **Verified:** a human-set badge, independent of eligibility.
 - **Posting:** one listing from one source. A **job** is the canonical record and can have several postings.

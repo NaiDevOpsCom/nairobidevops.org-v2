@@ -133,7 +133,7 @@ MySQL 8 authentication.
 - Job-slug route goes last in `config/urls.py`. Reserved words: `api`, `out`, `health`, `static`, `sitemap.xml`.
 - Do not set `SECURE_PROXY_SSL_HEADER` until what Passenger forwards is confirmed on the host.
 
-## Next steps (Task Plan v3.1)
+## Next steps (docs/task-plan.md)
 
 L4 models and migrations (plus `email_outbox`, `rate_limit_hit`, and the CI check rejecting column drops or renames), then L4a common utilities (`ratelimit`, `safe_fetch`), L5 classifier.
 

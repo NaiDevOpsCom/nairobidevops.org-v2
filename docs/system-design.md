@@ -81,7 +81,7 @@ Design principles:
 
 ### Local gate (must pass before the first deploy)
 
-1. `ruff`, `ruff format --check`, `mypy`, `pytest`, `pip check`, `pip-audit` clean; `manage.py check --deploy` clean with production settings.
+1. `ruff`, `ruff format --check`, `mypy`, `pytest`, `pip check`, `pip-audit` clean; `manage.py check --deploy` with production settings shows only the deliberate `W005`, `W021` and `W008` warnings (plus `W009` when a placeholder key is used), and fails on any unexpected warning.
 2. Remotive and We Work Remotely pipelines run locally from saved fixtures, then once live, and produce reviewed jobs.
 3. The classifier passes the golden set (about 100 hand-labelled titles) plus every regression test.
 4. `/job/api/jobs`, a job page with JSON-LD, `/job/out/<id>`, `/job/health` and `/job/health/freshness` work through the Vite proxy.
@@ -242,7 +242,7 @@ flowchart TD
 - **`notification`** has a unique key on `(channel, kind, period_key, topic_id)` so double runs are harmless.
 - **`email_outbox`**: `id`, `idempotency_key` (unique), `kind` (`submission_confirm`, `submission_decision`), `to_email`, `subject`, `body_text`, `status` (`pending`, `sent`, `failed`, `dead`), `attempts`, `next_attempt_at`, `last_error`, `created_at`, `sent_at`.
 - **`rate_limit_hit`**: `(scope, key_hash, window_start)` unique, `count`. Updated with `INSERT … ON DUPLICATE KEY UPDATE count = count + 1` so concurrent workers never lose an update.
-- **Indexes:** `job (status, posted_at)`, `(status, track, posted_at)`, `(status, role_type, posted_at)`, `(dedup_key)`; `sync_run (source_id, started_at)`; FULLTEXT on title, company and description through a raw-SQL migration. Short search terms fall back to `LIKE` with no leading wildcard on description. Every listing query is paginated.
+- **Indexes:** `job (status, posted_at)`, `(status, track, posted_at)`, `(status, role_type, posted_at)`, `(dedup_key)`; `sync_run (source_id, started_at)`; FULLTEXT on title, company and description through a raw-SQL migration. Short search terms (under `innodb_ft_min_token_size`, 3) fall back to `LIKE` on title and company only, with no leading wildcard on description. Every listing query is paginated.
 - **Schema changes** only through Django migrations committed to git, expand-then-contract (section 7), with a database dump before `migrate` on deploy.
 
 ### Fetch budget
@@ -269,12 +269,12 @@ A source can return HTTP 200 with half its list, which the `complete` flag canno
 | Reject ratio | Rejected records exceed 20% of fetched, or the response key or field set differs from the saved shape | Schema drift at runtime (fixtures only catch it at test time) |
 | Mass expiry | The run would mark more than 30% of the source's active postings gone | Catch-all before any destructive step |
 
-When any check trips: the run is stored with `anomaly` set and `complete = false`, no `missing_runs` changes, no expiry, an alert is sent, and the source shows as degraded in the admin. A human clears it by re-running or with `sync_source <slug> --accept-anomaly <run_id>`, which records `accepted_by`. Sources with fewer than 10 active postings are exempt from the count check.
+When any check trips: the run is stored with `anomaly` set and `complete = false`, no `missing_runs` changes, no expiry, an alert is sent, and the source shows as degraded in the admin. A human clears it by re-running or with `sync_source <slug> --accept-anomaly <run_id>`. Acceptance records `accepted_by`, marks the run accepted (audited), and executes its pending `missing_runs` update and `would_expire` deletions exactly once; a subsequent run or a second acceptance cannot repeat those deletions, and `complete` stays false for the anomalous run itself so it is never counted as a normal complete run. Sources with fewer than 10 active postings are exempt from the count check.
 
 ### Retention
 
 - Closed page: 5 days, then HTTP 410. Confirm against Google's current job-posting guidance before implementing.
-- Description and raw payload stripped 30 days after expiry. Tombstone kept 12 months. Employer email deleted 90 days after the decision. `notification` and `sync_run` kept 90 days; sent `email_outbox` rows 30 days (and `to_email` cleared at the 90-day employer deadline); `rate_limit_hit` rows 24 hours.
+- Description and raw payload stripped 30 days after expiry. Tombstone kept 12 months. Employer contact name and contact email are classified as personal data: never public, deleted 90 days after the decision by the automated privacy erasure flow, and both included in subject-access/export responses. `notification` and `sync_run` kept 90 days; sent `email_outbox` rows 30 days (and `to_email` cleared at the 90-day employer deadline); `rate_limit_hit` rows 24 hours. Subject-access and erasure requests are queued and processed by a monitored command with an audit log, so deletion and export are reproducible and provable.
 
 ### Classification and eligibility
 
@@ -447,7 +447,7 @@ Recovery needs both the age private key and the R2 credentials. The credentials 
 ```mermaid
 flowchart TD
   L["Local: build + local gate"] --> P["Push pre-staging"]
-  P --> W1["Backend workflow on backend/**"]
+  P --> W1["Backend workflow (manual until D)"]
   W1 --> V1["Validate: ruff, mypy, pytest + MySQL 8.0,\npip check, pip-audit, check --deploy"]
   V1 --> U1["Upload to releases/env/timestamp\n(restricted deploy key)"]
   U1 --> I1["pip install --require-hashes\n--only-binary=:all:"]
@@ -466,7 +466,8 @@ flowchart TD
   SW2 --> H2["Health gate, enabled by\nSTAGING/PRODUCTION_DJANGO_ENABLED"]
 ```
 
-- **Branches:** `pre-staging` deploys staging; `main` deploys production. Two workflows trigger on `backend/**`. They use the same concurrency group names as the frontend workflows, so a backend swap cannot race a docroot swap.
+- **Current state (manual):** the two legacy PHP backend workflows (`deploy-backend-staging.yml`, `deploy-backend-prod.yml`) are deactivated (`workflow_dispatch` only) and their `backend/**` push triggers are commented out; pushing to `backend/**` does **not** deploy. Backend CI (`project-checks.yml`) still runs `make gate` on `main` and `pre-staging`.
+- **Target state (Task Plan D):** after the local gate, a Python workflow on `pre-staging` deploys staging and one on `main` deploys production when triggered on `backend/**`. They use the same concurrency group names as the frontend workflows, so a backend swap cannot race a docroot swap.
 - `passenger_wsgi.py` lives in the stable app root and adds `current/` to the path, so a release swap never touches Passenger configuration.
 - **Automatic rollback.** The workflow records the previous release before switching. If the health check does not pass five times in 60 seconds, it relinks the previous release, restarts, re-checks health, alerts, and fails the run. It never reverses a migration automatically.
 - **Expand-then-contract migrations.** Every migration must work with both the new code and the previous release, so a code rollback is always safe. Dropping or renaming a column happens in a later release, after the release that stopped using it has been live for at least one deploy cycle. A CI check fails any migration containing a column drop or rename. The pre-migrate dump is kept; restoring it is a manual decision recorded in the runbook.
@@ -518,7 +519,7 @@ flowchart TD
 
 ### Django deploy-security settings
 
-`SECURE_HSTS_SECONDS` staged 300, then 1 week, then 1 year (no `preload` until the domain and all subdomains are stable); `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`, `SESSION_COOKIE_HTTPONLY`, `SECURE_CONTENT_TYPE_NOSNIFF`, `X_FRAME_OPTIONS = "DENY"`, `SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"`. Set `SECURE_PROXY_SSL_HEADER` only after confirming what Passenger forwards (**Unverified**); wrong settings cause redirect loops. `manage.py check --deploy` must be clean and is part of the local gate and CI.
+`SECURE_HSTS_SECONDS` staged 300, then 1 week, then 1 year (no `preload` until the domain and all subdomains are stable); `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`, `SESSION_COOKIE_HTTPONLY`, `SECURE_CONTENT_TYPE_NOSNIFF`, `X_FRAME_OPTIONS = "DENY"`, `SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"`. Set `SECURE_PROXY_SSL_HEADER` only after confirming what Passenger forwards (**Unverified**); wrong settings cause redirect loops. `manage.py check --deploy` is part of the local gate and CI: allow only the deliberate `W005`, `W021` and `W008` warnings (and `W009` with a placeholder secret key), and fail on any other warning.
 
 ### Supply chain and deploy access
 

@@ -36,7 +36,7 @@ regression is covered by `resolveApiBase` and `fetchJobs` tests in
 | `eligibility` | csv of `africa_based,open_worldwide,unclear,restricted` | **Omitted = all except `restricted`.** The UI offers a default-off Restricted toggle; `restricted` only when asked for |
 | `experience` | single value: `junior`, `senior`, `lead`, `unspecified` | Derived from title tokens by `classify_experience()`; empty/absent = no filter |
 | `posted_within` | single value: `24h`, `7d`, `30d` | Based on `posted_at`; empty/absent = no filter |
-| `sort` | `newest` (default), `closing_soon`, `salary_desc`, `relevance` | `relevance` needs a non-empty `q`; without `q` it falls back to `newest` |
+| `sort` | `newest` (default), `closing_soon`, `relevance` | `relevance` needs a non-empty `q`; without `q` it falls back to `newest`. `salary_desc` is not in the launch set (see **Proposed**) |
 | `page` | integer, default 1 | Clamped to 1..200 |
 | `per_page` | integer, default 20 | Clamped to 1..50. Asking for 1000 returns 50 |
 
@@ -46,8 +46,10 @@ Each csv accepts at most 10 values. An unknown enum value (including `experience
 are never returned. `relevance` sorting without `q` is treated as `newest`, not an error.
 
 The `q` scope is title, company and description (the `job_search_ft` FULLTEXT index; tags are not
-indexed). The temporary `stub_api.py` also matches tags for local development until L11A adds tag
-search to the real API.
+indexed). Terms shorter than the FULLTEXT minimum (3 characters) fall back to `LIKE` on title and
+company only, ordered by `posted_at` descending; `sort=relevance` orders by FULLTEXT score
+descending, then `posted_at` descending. The temporary `stub_api.py` also matches tags for local
+development until L11A adds tag search to the real API.
 
 ### Response 200
 
@@ -121,7 +123,7 @@ target.
 ## Decisions recorded in issue #521
 
 These answers update the contract and the frontend together; see PRD v5.0
-(`docs/ndc-jobs-prd-v5_0.md`, FR-L2, FR-C4, FR-E5, FR-K5) for the product requirements.
+(`docs/ndc-job-prd.md`, FR-L2, FR-C4, FR-E5, FR-K5) for the product requirements.
 
 - **Experience level:** derived from titles by `classify_experience()`; stored as `experience_level`
   and filtered with the single-value `experience` param. No `mid` inference.
@@ -144,15 +146,16 @@ These answers update the contract and the frontend together; see PRD v5.0
 
 ## Proposed, not yet in effect
 
-- **Remove `salary_desc` from launch.** Mixed currencies and pay periods make raw sorting misleading.
-  It stays supported until approved, then the API, stub and UI change together.
+- **Remove `salary_desc` from launch (PRD section 10 excludes salary sorting).** Mixed currencies and
+  pay periods make raw sorting misleading. It is not part of the launch API contract; the current
+  `stub_api.py` and frontend still expose it temporarily and will be removed together in L11/L15.
 - **Defer tag search (L11A)** unless the PRD requires it for launch.
 
-## To confirm against PRD v5.0
+## Alignment with the PRD
 
 Field names and types here (`last_synced_at`, `source_status[].status` with `down`,
-`eligibility_evidence` as a string) differ from the older PRD v1.x. This contract's versions are
-kept unless v5.0 says otherwise.
+`eligibility_evidence` as a string) are authoritative and match the examples in
+`docs/ndc-job-prd.md`; product behaviour lives in the PRD, wire shapes in this contract.
 
 ## Not built yet (L12 and later)
 
