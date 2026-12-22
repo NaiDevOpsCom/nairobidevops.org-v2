@@ -1,9 +1,13 @@
-# Jobs API contract (v0.2)
+# Jobs API contract (v0.3)
 
-Shared spec for the Django API (Task Plan L11) and the React listing (L15). Until L11 lands,
+Shared spec for the Django API (Task Plan L11) and the React listing (L15). Until L11 lands (see **Changes in v0.3** for what the stub may not do yet),
 `backend/apps/catalog/stub_api.py` serves seed data that follows this contract exactly.
 
 Base path: `/job/api`. Same origin everywhere (Vite proxy locally, Apache on the server). JSON only.
+
+This file owns request and response shapes; the PRD owns product behaviour. Django admin is not part
+of this API: no endpoint here reads or changes admin state, and the admin path is never written in
+this file, the frontend or an API response.
 
 ### How the client builds the URL
 
@@ -102,10 +106,17 @@ Not in the list payload on purpose: `description`, `apply_url` (the redirect hid
   A failure is never rendered as "no roles match".
 - Malformed individual jobs are dropped, never fatal.
 
+### Response headers
+
+`200`: `Cache-Control: public, max-age=30, s-maxage=60, stale-while-revalidate=120`, with a 60 s
+server cache keyed by the normalised query string.
+
 ## `GET /job/out/<id>`
 
-Id only, never a URL. Responds 302 to the stored `http`/`https` apply URL, `no-store`; 404 if the
-id is unknown or the stored URL is not http(s). Never fetches the target.
+Id only, never a URL. Responds 302 to the stored `http`/`https` apply URL with
+`Cache-Control: no-store`. Returns 404 if the id is unknown, the stored URL is not http(s), or its
+`apply_url_status` has failed validation. A link not yet checked is not a failure. Never fetches the
+target.
 
 ## Decisions recorded in issue #521
 
@@ -122,6 +133,26 @@ These answers update the contract and the frontend together; see PRD v5.0
   `Uncategorised` is never public.
 - **Restricted eligibility:** explicit default-off UI toggle; API still hides Restricted unless
   `eligibility=restricted` is requested.
+
+## Changes in v0.3
+
+| Change | Code work |
+|---|---|
+| Redirect refuses links that failed validation | L12, and the stub if it serves `/job/out/` |
+| Cache headers stated for `/jobs` | L11 |
+| Admin declared outside this API | None |
+
+## Proposed, not yet in effect
+
+- **Remove `salary_desc` from launch.** Mixed currencies and pay periods make raw sorting misleading.
+  It stays supported until approved, then the API, stub and UI change together.
+- **Defer tag search (L11A)** unless the PRD requires it for launch.
+
+## To confirm against PRD v5.0
+
+Field names and types here (`last_synced_at`, `source_status[].status` with `down`,
+`eligibility_evidence` as a string) differ from the older PRD v1.x. This contract's versions are
+kept unless v5.0 says otherwise.
 
 ## Not built yet (L12 and later)
 
