@@ -1,10 +1,12 @@
 """Staging and production settings. DEBUG is always off."""
 
 from .base import *  # noqa: F403
-from .base import SECRET_KEY, env_bool, env_str
+from .base import RATELIMIT_MASTER_SECRET, SECRET_KEY, env_bool, env_str
 
 if not SECRET_KEY:
     raise RuntimeError("DJANGO_SECRET_KEY must be set in staging and production")
+if not RATELIMIT_MASTER_SECRET:
+    raise RuntimeError("RATELIMIT_MASTER_SECRET must be set in staging and production")
 
 DEBUG = False
 

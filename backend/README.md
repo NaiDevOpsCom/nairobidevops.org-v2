@@ -11,7 +11,7 @@ yet (L4a and L7 onwards). Source of truth: System Design v2.1, Task Plan v3.1.
 | `config/bootstrap.py` | The one shared bootstrap: loads the env file, installs the PyMySQL shim. Used by `manage.py`, WSGI, pytest and mypy |
 | `config/settings/` | `base`, `local`, `production` (used for staging and production). Selected by `DJANGO_ENV` |
 | `config/urls.py` | Secret-path admin first, catalog routes, slug catch-all reserved for last |
-| `apps/common/` | `MonitoredCommand` (heartbeat, `GET_LOCK`, JSON log line), `heartbeat.ping`, `check_setup` smoke command |
+| `apps/common/` | `MonitoredCommand` (heartbeat, `GET_LOCK`, JSON log line), `heartbeat.ping`, `check_setup` smoke command, `ratelimit` (database-backed limits, keyed daily hashes) |
 | `apps/catalog/` | `/health` (keeps the `python` key; 503 if the DB is down) |
 | `apps/{sources,ingest,notify,stats,submissions}/` | Empty app shells, filled from L4 on |
 | `deploy/passenger_wsgi.py.example` | Template for the server app root (Phase D, do not deploy yet) |
@@ -108,7 +108,7 @@ that database. Only the health check stubs the DB.
 Production-settings check (needs a secret key):
 
 ```bash
-DJANGO_ENV=production DJANGO_SECRET_KEY=x ALLOWED_HOSTS=nairobidevops.org FORCE_SCRIPT_NAME=/job .venv/bin/python manage.py check --deploy
+DJANGO_ENV=production DJANGO_SECRET_KEY=x RATELIMIT_MASTER_SECRET=x ALLOWED_HOSTS=nairobidevops.org FORCE_SCRIPT_NAME=/job .venv/bin/python manage.py check --deploy
 ```
 
 Three warnings are expected and deliberate until they are staged in: `W005` (HSTS subdomains), `W021` (HSTS preload), `W008` (SSL redirect, off until we confirm what Passenger forwards). A placeholder secret key also raises `W009`; use a real key to see the true warning set. Anything else is a defect.
@@ -128,10 +128,21 @@ MySQL 8 authentication.
 - Routes are written without `/job`. Generate URLs with `reverse()`, never hard-code `/job/...`.
 - Job-slug route goes last in `config/urls.py`. Reserved words: `api`, `out`, `health`, `static`, `sitemap.xml`.
 - Do not set `SECURE_PROXY_SSL_HEADER` until what Passenger forwards is confirmed on the host.
+- Rate-limit a view with `@rate_limited("<rule>")` from `apps.common.ratelimit`; rules live in `RATE_LIMITS`. Get the client address from `ratelimit.client_ip(request)` only, and never store or log it.
 
 ## Next steps (Task Plan v3.1)
 
 L4 models and migrations (plus `email_outbox`, `rate_limit_hit`, and the CI check rejecting column drops or renames), then L4a common utilities (`ratelimit`, `safe_fetch`), L5 classifier.
+
+## Rate limiting (L4a)
+
+`apps/common/ratelimit.py` keeps counters in MySQL (`RateLimitHit`), because Passenger workers share no memory and there is no Redis.
+
+- **Key:** `HMAC-SHA256(daily_key, client)` with `daily_key = HMAC-SHA256(RATELIMIT_MASTER_SECRET, utc_date)`. Stored values cannot be reversed to an address, and one day's values cannot be linked to the next. `RATELIMIT_MASTER_SECRET` is required in staging and production.
+- **Client address:** `REMOTE_ADDR`. `CF-Connecting-IP` is read only when the peer is inside `CLOUDFLARE_IP_RANGES`. IPv6 clients are limited per /64.
+- **Rules** (`RATE_LIMITS`, name -> limit and window): `submit_hour` 3 per hour, `submit_day` 10 per day, `submit_confirm` 10 per hour, `admin_login_ip` and `admin_login_user` 5 failures per 15 minutes. Windows are fixed, aligned to UTC, and must divide a day evenly.
+- **Views:** `@rate_limited("submit_hour", "submit_day")` answers 429 with `Retry-After`. For limits that count failures only, call `check()` before the attempt and `hit()` after a failure; `reset()` clears a block.
+- **Retention:** `purge_expired()` deletes rows older than 24 hours in batches of 500. The `purge_old` command (L14) calls it.
 
 ## Models and migrations (L4)
 
