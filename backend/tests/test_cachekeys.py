@@ -8,6 +8,7 @@ import pytest
 from django.conf import settings as django_settings
 from django.core.cache import cache, caches
 from django.core.cache.backends.filebased import FileBasedCache
+from django.db import transaction
 from django.http import HttpResponse, JsonResponse, QueryDict, StreamingHttpResponse
 from django.test import RequestFactory
 from django.utils import timezone
@@ -46,7 +47,7 @@ def test_default_directory_is_outside_the_release_on_the_server() -> None:
 
     assert base.CACHE_DIR == BASE_DIR / ".cache" / "local"  # tests run as local
     assert base.CACHES["default"]["LOCATION"] == str(base.CACHE_DIR)
-    assert base.CACHES["default"]["OPTIONS"]["MAX_ENTRIES"] > 0
+    assert base.CACHES["default"]["OPTIONS"] == {"MAX_ENTRIES": 5000, "CULL_FREQUENCY": 3}
     assert base.CACHE_TTL == {"job_page": 600, "listing": 60, "stats": 300}
 
 
@@ -54,10 +55,30 @@ def test_check_reports_a_cache_directory_that_others_can_read(isolated_cache: Pa
     assert check_cache_dir_is_private() == []  # not created yet
     isolated_cache.mkdir(mode=0o700)
     assert check_cache_dir_is_private() == []
-    isolated_cache.chmod(0o755)
-    (error,) = check_cache_dir_is_private()
-    assert error.id == "common.E001"
-    assert "755" in error.msg
+    for mode in (0o755, 0o750, 0o500):
+        isolated_cache.chmod(mode)
+        (error,) = check_cache_dir_is_private()
+        assert error.id == "common.E001"
+        assert f"{mode:o}" in error.msg
+    isolated_cache.chmod(0o700)
+
+
+def test_check_reports_a_cache_path_that_is_not_a_usable_directory(isolated_cache: Path) -> None:
+    isolated_cache.write_text("a file where the directory should be")
+    (not_a_directory,) = check_cache_dir_is_private()
+    assert not_a_directory.id == "common.E003"
+
+    isolated_cache.unlink()
+    isolated_cache.mkdir(mode=0o700)
+    (isolated_cache / "inner").mkdir()
+    isolated_cache.chmod(0o000)  # the path below it can no longer be inspected
+    try:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(django_settings, "CACHE_DIR", isolated_cache / "inner")
+            (unreadable,) = check_cache_dir_is_private()
+        assert unreadable.id == "common.E002"
+    finally:
+        isolated_cache.chmod(0o700)
 
 
 # --- hit, miss and invalidation -----------------------------------------------------
@@ -120,6 +141,8 @@ def test_keys_are_namespaced_fixed_length_and_hide_their_parts() -> None:
     assert len(long_key) == len(cachekeys.listing_key({}))
     assert cachekeys.job_page_key("a") != cachekeys.stats_key("a")  # namespaces do not collide
     assert cachekeys.make_key("n", "a", "b") != cachekeys.make_key("n", "ab")
+    assert cachekeys.make_key("n", "a\x1f", "b") != cachekeys.make_key("n", "a", "\x1fb")
+    assert cachekeys.make_key("n", "1:a", "") != cachekeys.make_key("n", "", "1:a")
 
 
 def test_an_unusable_cache_directory_never_raises(
@@ -208,6 +231,18 @@ def test_different_queries_get_different_keys(left: str, right: str) -> None:
     assert cachekeys.listing_key(QueryDict(left)) != cachekeys.listing_key(QueryDict(right))
 
 
+def test_q_is_cut_the_way_the_api_cuts_it() -> None:
+    """The API trims, cuts to 100 characters, then lower-cases. A query whose 100th
+    character is a space keeps it, so it must not share a key with the 99-character one."""
+    ninety_nine = "a" * 99
+    assert cachekeys.normalise_query({"q": ninety_nine + " tail"}) != cachekeys.normalise_query(
+        {"q": ninety_nine}
+    )
+    assert cachekeys.normalise_query({"q": "A" * 150}) == cachekeys.normalise_query(
+        {"q": "a" * 100}
+    )
+
+
 def test_normalised_query_is_sorted_and_readable() -> None:
     query = QueryDict("track=qa,core&q=SRE&page=3&junk=1")
     assert cachekeys.normalise_query(query) == "page=3&q=sre&track=core%2Cqa"
@@ -254,6 +289,40 @@ def test_the_bump_waits_for_the_commit(django_capture_on_commit_callbacks: Any) 
         # bump now would let them re-cache the old data under the new version.
         assert cachekeys.current_version() == start
     assert len(callbacks) == 1
+    assert cachekeys.current_version() != start
+
+
+@pytest.mark.django_db(transaction=True)
+def test_many_saves_in_one_transaction_bump_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bumps: list[str] = []
+    real_bump = cachekeys.bump_version
+
+    def counting_bump() -> str:
+        bumps.append("bump")
+        return real_bump()
+
+    # Patch the name the helper schedules and compares against.
+    monkeypatch.setattr(cachekeys, "bump_version", counting_bump)
+    with transaction.atomic():
+        job = make_job()
+        for n in range(5):
+            job.title = f"Title {n}"
+            job.save()
+        with transaction.atomic():  # a savepoint inside the same transaction
+            job.delete()
+    assert bumps == ["bump"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_rolled_back_transaction_does_not_block_later_bumps() -> None:
+    start = cachekeys.current_version()
+    with pytest.raises(RuntimeError), transaction.atomic():
+        make_job()
+        raise RuntimeError("roll back")
+    assert cachekeys.current_version() == start  # nothing changed, nothing bumped
+    make_job()
     assert cachekeys.current_version() != start
 
 

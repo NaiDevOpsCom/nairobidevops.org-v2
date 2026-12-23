@@ -104,7 +104,15 @@ def bump_version_on_commit(using: str | None = None) -> None:
 
     Bumping inside a transaction would let another worker re-cache the old rows
     under the new version before the change is visible to it.
+
+    Inside one transaction the bump is scheduled once however often this is called,
+    so a sync that saves a thousand jobs rotates the version once.
     """
+    connection = transaction.get_connection(using)
+    if connection.in_atomic_block and any(
+        entry[1] is bump_version for entry in connection.run_on_commit
+    ):
+        return  # already scheduled; a rollback removes the entry, so this stays true
     transaction.on_commit(bump_version, using=using)
 
 
@@ -115,9 +123,11 @@ def make_key(namespace: str, *parts: str) -> str:
     """Return ``ndc:<version>:<namespace>:<digest of parts>``.
 
     The parts are hashed, so the key has a fixed length and is safe for any backend
-    whatever the parts contain.
+    whatever the parts contain. Each part is length-prefixed, so no two different
+    lists of parts can produce the same input to the hash.
     """
-    digest = hashlib.sha256("\x1f".join(parts).encode()).hexdigest()[:32]
+    framed = "".join(f"{len(part)}:{part}" for part in parts)
+    digest = hashlib.sha256(framed.encode()).hexdigest()[:32]
     return f"{PREFIX}:{current_version()}:{namespace}:{digest}"
 
 
@@ -132,7 +142,14 @@ def stats_key(name: str = "stats") -> str:
 
 
 def listing_key(params: QueryDict | Mapping[str, str]) -> str:
-    """Key for ``/job/api/jobs``, from the request's query parameters."""
+    """Key for ``/job/api/jobs``, from the request's query parameters.
+
+    Validate first. A request the API rejects (an unknown ``sort``, too many filter
+    values) must get its 400 before any cache lookup: normalisation drops empty and
+    unknown input, so an invalid request can reduce to the key of a valid one. Where
+    the API clamps a value (``per_page=1000`` becomes 50), pass the effective values
+    so both requests share an entry.
+    """
     return make_key("listing", normalise_query(params))
 
 
@@ -153,8 +170,11 @@ def normalise_query(
     * unknown parameters are dropped, as the API ignores them. Without this, anyone
       could fill the disk by adding a random parameter to every request;
     * empty values and values equal to the API default are dropped;
-    * ``q`` is trimmed, lower-cased and cut to the API's limit; integers lose
-      leading zeros.
+    * ``q`` is trimmed, cut to the API's limit and lower-cased, in the API's own
+      order; integers lose leading zeros.
+
+    It does not validate, and it does not know which values the API treats as equal
+    beyond the rules above. See ``listing_key``.
 
     When a parameter is repeated the last value wins, as in ``QueryDict.get``.
     """
@@ -166,7 +186,7 @@ def normalise_query(
         elif name in integers:
             value = _canonical_int(value)
         elif name == "q":
-            value = value.lower()[:LISTING_MAX_Q].strip()
+            value = value[:LISTING_MAX_Q].lower()  # trimmed above, as the API does
         if value and value != defaults.get(name):
             normalised[name] = value
     return urlencode(normalised)
