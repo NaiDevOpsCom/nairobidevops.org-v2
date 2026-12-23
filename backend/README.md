@@ -12,7 +12,7 @@ yet (L4a and L7 onwards). Source of truth: System Design v2.1, Task Plan v3.1.
 | `config/settings/` | `base`, `local`, `production` (used for staging and production). Selected by `DJANGO_ENV` |
 | `config/urls.py` | Secret-path admin first, catalog routes, slug catch-all reserved for last |
 | `apps/common/` | `MonitoredCommand` (heartbeat, `GET_LOCK`, JSON log line), `heartbeat.ping`, `check_setup` smoke command |
-| `apps/catalog/` | `/health` (keeps the `python` key; 503 if the DB is down) |
+| `apps/catalog/` | `/health` (keeps the `python` key; 503 if the DB is down), `/health/freshness` (data age per source and outbox backlog; 503 outside the limits) |
 | `apps/{sources,ingest,notify,stats,submissions}/` | Empty app shells, filled from L4 on |
 | `deploy/passenger_wsgi.py.example` | Template for the server app root (Phase D, do not deploy yet) |
 | `requirements*.in / .txt` | Hash-pinned lockfiles, wheels-only install |
@@ -132,6 +132,22 @@ MySQL 8 authentication.
 ## Next steps (Task Plan v3.1)
 
 L4 models and migrations (plus `email_outbox`, `rate_limit_hit`, and the CI check rejecting column drops or renames), then L4a common utilities (`ratelimit`, `safe_fetch`), L5 classifier.
+
+## Health endpoints (L11)
+
+| Path | Read by | Answers |
+|---|---|---|
+| `/job/health` | Deploy gate, uptime monitor | 200, or 503 when the database check fails. Keeps the `python` key. Never looks at sync data, so a stale source cannot fail a deploy |
+| `/job/health/freshness` | Outside monitor only | 200 inside the limits, 503 when any source is past its `freshness_limit_hours` or any outbox row is dead |
+
+`/job/health/freshness` reports, with `Cache-Control: no-store`:
+
+- **`sources`:** one entry per enabled, synced source with `hours_since_complete_run`, `limit_hours` and `fresh`. Only a run with `status=success`, `complete=True` and a `finished_at` counts. A source with no such run is measured from its `created_at`, so a new source gets one limit of grace. The employer source is never synced and is left out.
+- **`outbox`:** counts of `pending`, `failed` and `dead` email outbox rows, and `oldest_pending_hours`.
+- **`problems`:** `source_stale`, `outbox_dead`, or both. Empty when the answer is 200.
+- **`warnings`:** `disk_above_80_percent`, `inodes_above_80_percent` (`apps/common/diskusage.py`). Warnings never change the status code. They measure the filesystem, not the account quota, so keep watching the host's quota report too.
+
+It holds no ids, addresses, error text or job data.
 
 ## Models and migrations (L4)
 
