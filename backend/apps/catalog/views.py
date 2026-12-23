@@ -4,7 +4,8 @@ import platform
 
 import django
 from django.conf import settings
-from django.db import DatabaseError, connection
+from django.db import Error as DatabaseLayerError
+from django.db import connection
 from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_GET
@@ -48,7 +49,7 @@ def freshness(request: HttpRequest) -> JsonResponse:
     """
     try:
         report, healthy = freshness_report(timezone.now())
-    except DatabaseError:
+    except DatabaseLayerError:  # DatabaseError and InterfaceError (connection lost)
         report, healthy = {"status": "error", "problems": ["database_error"]}, False
     response = JsonResponse(report, status=200 if healthy else 503)
     response["Cache-Control"] = "no-store"

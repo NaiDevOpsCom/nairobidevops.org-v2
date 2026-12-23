@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
-from django.db import DatabaseError
+from django.db import DatabaseError, InterfaceError
 from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
@@ -250,9 +250,12 @@ def test_response_holds_no_ids_secrets_or_personal_data() -> None:
     assert set(body["outbox"]) == {"pending", "failed", "dead", "oldest_pending_hours"}
 
 
-def test_a_database_error_answers_503_without_detail(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("error", [DatabaseError, InterfaceError])
+def test_a_database_error_answers_503_without_detail(
+    monkeypatch: pytest.MonkeyPatch, error: type[Exception]
+) -> None:
     def broken(now: datetime) -> None:
-        raise DatabaseError("(2002) Can't connect to MySQL server on '10.0.0.5'")
+        raise error("(2002) Can't connect to MySQL server on '10.0.0.5'")
 
     monkeypatch.setattr(views, "freshness_report", broken)
     status, body, response = get()
@@ -324,6 +327,11 @@ def test_disk_usage_reports_percent_used(monkeypatch: pytest.MonkeyPatch) -> Non
             ["disk_above_80_percent", "inodes_above_80_percent"],
         ),
         ({"f_bfree": 200, "f_bavail": 200, "f_ffree": 200}, []),  # exactly 80% is not above
+        # 80.04% rounds to 80.0 but is above the limit: the exact value is compared
+        (
+            {"f_blocks": 10000, "f_bfree": 1996, "f_bavail": 1996},
+            ["disk_above_80_percent"],
+        ),
         ({"f_files": 0, "f_ffree": 0}, []),  # filesystem that does not count inodes
     ],
 )

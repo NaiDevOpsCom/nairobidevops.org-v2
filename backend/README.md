@@ -138,13 +138,13 @@ L4 models and migrations (plus `email_outbox`, `rate_limit_hit`, and the CI chec
 | Path | Read by | Answers |
 |---|---|---|
 | `/job/health` | Deploy gate, uptime monitor | 200, or 503 when the database check fails. Keeps the `python` key. Never looks at sync data, so a stale source cannot fail a deploy |
-| `/job/health/freshness` | Outside monitor only | 200 inside the limits, 503 when any source is past its `freshness_limit_hours` or any outbox row is dead |
+| `/job/health/freshness` | Outside monitor only | 200 inside the limits. 503 when any source is past its `freshness_limit_hours`, any outbox row is dead, or the database cannot be queried |
 
 `/job/health/freshness` reports, with `Cache-Control: no-store`:
 
 - **`sources`:** one entry per enabled, synced source with `hours_since_complete_run`, `limit_hours` and `fresh`. Only a run with `status=success`, `complete=True` and a `finished_at` counts. A source with no such run is measured from its `created_at`, so a new source gets one limit of grace. The employer source is never synced and is left out.
 - **`outbox`:** counts of `pending`, `failed` and `dead` email outbox rows, and `oldest_pending_hours`.
-- **`problems`:** `source_stale`, `outbox_dead`, or both. Empty when the answer is 200.
+- **`problems`:** `source_stale`, `outbox_dead`, or both. Empty when the answer is 200. On a database error the body is only `{"status": "error", "problems": ["database_error"]}`.
 - **`warnings`:** `disk_above_80_percent`, `inodes_above_80_percent` (`apps/common/diskusage.py`). Warnings never change the status code. They measure the filesystem, not the account quota, so keep watching the host's quota report too.
 
 It holds no ids, addresses, error text or job data.

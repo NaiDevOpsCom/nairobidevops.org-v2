@@ -45,12 +45,10 @@ def disk_usage(path: Path | None = None) -> DiskUsage:
     usable = used + stats.f_bavail  # what an unprivileged user can ever fill
     disk_percent = 100 * used / usable if usable else 0.0
     inode_percent = 100 * (stats.f_files - stats.f_ffree) / stats.f_files if stats.f_files else None
-    return DiskUsage(
-        round(disk_percent, 1), None if inode_percent is None else round(inode_percent, 1)
-    )
+    return DiskUsage(disk_percent, inode_percent)  # exact: callers round for display
 
 
-def disk_warnings(path: Path | None = None, *, threshold: float = WARN_PERCENT) -> list[str]:
+def disk_warnings(path: Path | None = None) -> list[str]:
     """Return the warning codes that apply now.
 
     Read by the freshness endpoint and by ``rollup_stats``. Never raises: a failed
@@ -62,8 +60,8 @@ def disk_warnings(path: Path | None = None, *, threshold: float = WARN_PERCENT) 
         logger.exception("disk usage could not be read")
         return []
     warnings: list[str] = []
-    if usage.disk_percent > threshold:
+    if usage.disk_percent > WARN_PERCENT:
         warnings.append(DISK_WARNING)
-    if usage.inode_percent is not None and usage.inode_percent > threshold:
+    if usage.inode_percent is not None and usage.inode_percent > WARN_PERCENT:
         warnings.append(INODE_WARNING)
     return warnings
