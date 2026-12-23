@@ -99,3 +99,49 @@ describe("Pagination", () => {
     expect(onPage).toHaveBeenCalledWith(1);
   });
 });
+
+describe("Pagination accessibility", () => {
+  it("announces page numbers as pages and marks the current one", async () => {
+    const { container } = await mount(
+      <Pagination page={6} totalPages={12} onPage={() => undefined} />
+    );
+
+    const numbered = pageButtons(container).filter((b) => /^\d+$/.test(b.textContent ?? ""));
+    expect(numbered.map((b) => b.getAttribute("aria-label"))).toEqual(
+      numbered.map((b) => `Page ${b.textContent}`)
+    );
+    expect(numbered.filter((b) => b.getAttribute("aria-current") === "page")).toHaveLength(1);
+    expect(labelled(container, "6")?.getAttribute("aria-current")).toBe("page");
+  });
+
+  it("keeps Prev and Next named by their visible word, with decorative arrows hidden", async () => {
+    const { container } = await mount(
+      <Pagination page={6} totalPages={12} onPage={() => undefined} />
+    );
+
+    for (const [label, word] of [
+      ["← Prev", "Prev"],
+      ["Next →", "Next"],
+    ] as const) {
+      const button = labelled(container, label)!;
+      // An aria-label that does not contain the visible word breaks voice control (WCAG 2.5.3).
+      expect(button.hasAttribute("aria-label")).toBe(false);
+      const arrow = button.querySelector('[aria-hidden="true"]');
+      expect(arrow?.textContent?.trim()).toMatch(/^[←→]$/);
+      arrow?.remove();
+      expect(button.textContent?.trim()).toBe(word);
+    }
+  });
+
+  it("hides the ellipses from assistive technology and lets the row wrap on phones", async () => {
+    const { container } = await mount(
+      <Pagination page={6} totalPages={12} onPage={() => undefined} />
+    );
+
+    const ellipses = [...container.querySelectorAll("span")].filter((s) => s.textContent === "…");
+    expect(ellipses).toHaveLength(2);
+    expect(ellipses.every((s) => s.getAttribute("aria-hidden") === "true")).toBe(true);
+    // Nine buttons are wider than a 360px screen; without wrapping, Next went off-screen.
+    expect(container.querySelector("nav")?.className).toContain("flex-wrap");
+  });
+});

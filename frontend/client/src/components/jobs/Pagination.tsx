@@ -17,24 +17,31 @@ export function Pagination({
   for (let i = start; i <= end; i++) range.push(i);
 
   const edge =
-    "px-3 py-1.5 text-sm rounded-md border border-border text-muted-foreground hover:bg-accent transition-colors";
+    "px-3 py-1.5 text-sm whitespace-nowrap rounded-md border border-border text-muted-foreground hover:bg-accent transition-colors";
 
   return (
-    <nav aria-label="Pagination" className="flex items-center justify-center gap-1 pt-6">
+    // flex-wrap: with first, last and both ellipses the row is wider than a 360px
+    // phone, and without wrapping "Next" ended up off-screen.
+    <nav aria-label="Pagination" className="flex flex-wrap items-center justify-center gap-1 pt-6">
       <button
         onClick={() => onPage(page - 1)}
         disabled={page === 1}
         className={`${edge} disabled:opacity-40 disabled:cursor-not-allowed`}
       >
-        ← Prev
+        <span aria-hidden="true">← </span>
+        Prev
       </button>
 
       {start > 1 && (
         <>
-          <button onClick={() => onPage(1)} className={edge}>
+          <button onClick={() => onPage(1)} aria-label="Page 1" className={edge}>
             1
           </button>
-          {start > 2 && <span className="px-1 text-muted-foreground">…</span>}
+          {start > 2 && (
+            <span aria-hidden="true" className="px-1 text-muted-foreground">
+              …
+            </span>
+          )}
         </>
       )}
 
@@ -42,6 +49,7 @@ export function Pagination({
         <button
           key={p}
           onClick={() => onPage(p)}
+          aria-label={`Page ${p}`}
           aria-current={p === page ? "page" : undefined}
           className={[
             "px-3 py-1.5 text-sm rounded-md border transition-colors",
@@ -56,8 +64,16 @@ export function Pagination({
 
       {end < totalPages && (
         <>
-          {end < totalPages - 1 && <span className="px-1 text-muted-foreground">…</span>}
-          <button onClick={() => onPage(totalPages)} className={edge}>
+          {end < totalPages - 1 && (
+            <span aria-hidden="true" className="px-1 text-muted-foreground">
+              …
+            </span>
+          )}
+          <button
+            onClick={() => onPage(totalPages)}
+            aria-label={`Page ${totalPages}`}
+            className={edge}
+          >
             {totalPages}
           </button>
         </>
@@ -68,7 +84,8 @@ export function Pagination({
         disabled={page === totalPages}
         className={`${edge} disabled:opacity-40 disabled:cursor-not-allowed`}
       >
-        Next →
+        Next
+        <span aria-hidden="true"> →</span>
       </button>
     </nav>
   );

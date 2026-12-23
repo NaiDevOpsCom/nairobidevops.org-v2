@@ -18,7 +18,8 @@ const ELIGIBILITY_BADGE: Record<Eligibility, { label: string; className: string 
   },
   restricted: {
     label: "Restricted",
-    className: "bg-destructive/10 border-destructive/30 text-destructive font-semibold",
+    // red-700, not text-destructive: the token is 3.8:1 on white, below WCAG AA for text.
+    className: "bg-destructive/10 border-destructive/30 text-red-700 font-semibold",
   },
 };
 
@@ -37,7 +38,7 @@ function UrgencyIndicator({ job }: { readonly job: Job }) {
 
   if (days <= 0) {
     return (
-      <span className="flex items-center gap-1.5 text-xs font-semibold text-destructive">
+      <span className="flex items-center gap-1.5 text-xs font-semibold text-red-700">
         <span
           className="h-1.5 w-1.5 rounded-full bg-destructive motion-safe:animate-pulse"
           aria-hidden="true"
@@ -93,7 +94,7 @@ export function JobCard({ job }: { readonly job: Job }) {
       {job.is_featured && (
         <div className="absolute -top-2 left-4">
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-primary/20 text-blue-700 border border-primary/30">
-            ⭐ Featured
+            <span aria-hidden="true">⭐</span> Featured
           </span>
         </div>
       )}
@@ -196,7 +197,13 @@ export function JobCard({ job }: { readonly job: Job }) {
                   : "border border-primary text-primary hover:bg-primary hover:text-primary-foreground",
               ].join(" ")}
             >
-              Apply →
+              Apply
+              <span aria-hidden="true">&nbsp;→</span>
+              {/* Every card has an Apply link; name the role so a list of links makes sense. */}
+              <span className="sr-only">
+                {" "}
+                for {job.title} at {job.company} (opens in a new tab)
+              </span>
             </a>
           ) : (
             <button
@@ -207,7 +214,7 @@ export function JobCard({ job }: { readonly job: Job }) {
             </button>
           )}
           {job.is_affiliate && (
-            <span className="text-[10px] text-muted-foreground">Affiliate link</span>
+            <span className="text-xs text-muted-foreground">Affiliate link</span>
           )}
         </div>
       </div>

@@ -151,7 +151,11 @@ export default function Jobs() {
           </div>
 
           {/* Quick filter pills */}
-          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          <div
+            role="group"
+            aria-label="Quick filters"
+            className="flex flex-wrap items-center justify-center gap-2 pt-1"
+          >
             {LOCATION_OPTIONS.map(({ label, value }) => {
               const active = filters.location_type.includes(value);
               return (
@@ -187,7 +191,8 @@ export default function Jobs() {
                   : "border-border text-muted-foreground bg-card hover:bg-accent",
               ].join(" ")}
             >
-              ✓ Africa-friendly
+              <span aria-hidden="true">✓ </span>
+              Africa-friendly
             </button>
           </div>
         </div>
@@ -195,17 +200,27 @@ export default function Jobs() {
 
       {/* ── Main layout ──────────────────────────────────────────────────── */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-        {/* Mobile filter + sort bar */}
-        <div className="flex md:hidden items-center justify-between mb-6 gap-3">
+        {/*
+          Phone and tablet filter + sort bar. The sidebar needs a second column, which
+          only fits from the lg breakpoint; below it the full panel used to sit above
+          the results and push the first job more than a screen down at 768px.
+        */}
+        <div className="flex lg:hidden items-center justify-between mb-6 gap-3">
           <Sheet open={isMobileFilterOpen} onOpenChange={setIsMobileFilterOpen}>
             <SheetTrigger asChild>
               <Button variant="outline" className="flex items-center gap-2 bg-card border-border">
                 <SlidersHorizontal className="h-4 w-4" />
                 Filters
                 {activeFilterCount > 0 && (
-                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground">
-                    {activeFilterCount}
-                  </span>
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground"
+                    >
+                      {activeFilterCount}
+                    </span>
+                    <span className="sr-only">, {activeFilterCount} active</span>
+                  </>
                 )}
               </Button>
             </SheetTrigger>
@@ -252,7 +267,10 @@ export default function Jobs() {
 
         <div className="flex flex-col lg:flex-row gap-8">
           {/* Sidebar (desktop) */}
-          <aside className="hidden md:block w-full lg:w-[240px] shrink-0 lg:sticky lg:top-24 self-start bg-card border border-border rounded-xl p-5 shadow-sm">
+          <aside
+            aria-label="Filters"
+            className="hidden lg:block w-[240px] shrink-0 sticky top-24 self-start bg-card border border-border rounded-xl p-5 shadow-sm"
+          >
             <FilterPanel
               idPrefix="sidebar-"
               filters={filters}
@@ -299,7 +317,7 @@ export default function Jobs() {
                 )}
               </p>
 
-              <div className="hidden md:flex items-center gap-2">
+              <div className="hidden lg:flex items-center gap-2">
                 <label htmlFor="sort-desktop" className="text-xs text-muted-foreground">
                   Sort by
                 </label>

@@ -411,3 +411,55 @@ describe("jobs page: filter interactions", () => {
     expect(latestFilters()).toMatchObject({ experience: "senior", posted_within: "30d", page: 1 });
   });
 });
+
+describe("jobs page: accessibility and layout", () => {
+  it("labels the quick filters as a group and the sidebar as a Filters landmark", async () => {
+    const { container } = await mount(<Jobs />);
+
+    const group = container.querySelector('[role="group"][aria-label="Quick filters"]');
+    expect(group?.querySelectorAll("button[aria-pressed]").length).toBeGreaterThan(1);
+    expect(container.querySelector('aside[aria-label="Filters"]')).not.toBeNull();
+  });
+
+  it("hides the tick on the active Africa-friendly pill from assistive technology", async () => {
+    const { container } = await mount(<Jobs />);
+    const pill = [...container.querySelectorAll("button[aria-pressed]")].find((b) =>
+      (b.textContent ?? "").includes("Africa-friendly")
+    )!;
+
+    await click(pill);
+
+    // aria-pressed already says it is on; "check mark Africa-friendly" is noise.
+    expect(pill.getAttribute("aria-pressed")).toBe("true");
+    expect(pill.querySelector('[aria-hidden="true"]')?.textContent?.trim()).toBe("✓");
+  });
+
+  it("keeps the sidebar for wide screens only, so tablets get the filter sheet", async () => {
+    const { container } = await mount(<Jobs />);
+
+    // At 768px the full panel used to stack above the results; both switch at lg now.
+    const sidebar = container.querySelector('aside[aria-label="Filters"]')!;
+    expect(sidebar.className).toContain("hidden lg:block");
+    expect(sidebar.className).not.toMatch(/\bmd:/);
+
+    const trigger = [...container.querySelectorAll("button")].find((b) =>
+      (b.textContent ?? "").trim().startsWith("Filters")
+    )!;
+    expect(trigger.closest(".lg\\:hidden")).not.toBeNull();
+  });
+
+  it("tells screen readers how many filters are active on the sheet trigger", async () => {
+    const { container } = await mount(<Jobs />);
+    await chooseOption(
+      container.querySelector("#sidebar-experience") as HTMLSelectElement,
+      "senior"
+    );
+
+    const trigger = [...container.querySelectorAll("button")].find((b) =>
+      (b.textContent ?? "").trim().startsWith("Filters")
+    )!;
+    // The visual badge is a bare digit; the spoken name carries the meaning.
+    expect(trigger.querySelector('span[aria-hidden="true"]')?.textContent).toBe("1");
+    expect(trigger.querySelector(".sr-only")?.textContent).toBe(", 1 active");
+  });
+});

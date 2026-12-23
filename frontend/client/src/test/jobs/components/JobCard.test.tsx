@@ -151,3 +151,40 @@ describe("JobCard urgency", () => {
     expect(markup).toContain(label);
   });
 });
+
+describe("JobCard accessibility", () => {
+  it("names each Apply link after its own role and warns about the new tab", () => {
+    const container = document.createElement("div");
+    container.innerHTML = render({ title: "Senior SRE", company: "Acme Cloud" });
+
+    const apply = container.querySelector('a[href="/job/out/1"]');
+    // Twenty links all called "Apply" are indistinguishable in a screen reader's link list.
+    expect(apply?.textContent?.replace(/\u00a0/g, " ")).toBe(
+      "Apply → for Senior SRE at Acme Cloud (opens in a new tab)"
+    );
+    // The visible label stays the first words of the name, so voice control still finds it.
+    expect(apply?.textContent?.startsWith("Apply")).toBe(true);
+    expect(apply?.querySelector('[aria-hidden="true"]')?.textContent?.trim()).toBe("→");
+    expect(apply?.querySelector(".sr-only")?.textContent).toBe(
+      " for Senior SRE at Acme Cloud (opens in a new tab)"
+    );
+  });
+
+  it.each([
+    { name: "the Restricted badge", overrides: { eligibility: "restricted" as const } },
+    {
+      name: "the Closing today notice",
+      overrides: { closes_at: "2026-12-31T00:00:00Z", days_remaining: 0 },
+    },
+  ])("does not set $name in the low-contrast destructive red", ({ overrides }) => {
+    // text-destructive is 3.78:1 on white; small text needs 4.5:1 (WCAG 1.4.3).
+    expect(render(overrides)).not.toMatch(/\btext-destructive\b/);
+  });
+
+  it("hides the decorative star from assistive technology", () => {
+    const container = document.createElement("div");
+    container.innerHTML = render({ is_featured: true });
+    const star = [...container.querySelectorAll("span")].find((s) => s.textContent === "⭐");
+    expect(star?.getAttribute("aria-hidden")).toBe("true");
+  });
+});
