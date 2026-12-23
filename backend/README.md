@@ -11,7 +11,7 @@ yet (L4a and L7 onwards). Source of truth: System Design v2.1, Task Plan v3.1.
 | `config/bootstrap.py` | The one shared bootstrap: loads the env file, installs the PyMySQL shim. Used by `manage.py`, WSGI, pytest and mypy |
 | `config/settings/` | `base`, `local`, `production` (used for staging and production). Selected by `DJANGO_ENV` |
 | `config/urls.py` | Secret-path admin first, catalog routes, slug catch-all reserved for last |
-| `apps/common/` | `MonitoredCommand` (heartbeat, `GET_LOCK`, JSON log line), `heartbeat.ping`, `check_setup` smoke command |
+| `apps/common/` | `MonitoredCommand` (heartbeat, `GET_LOCK`, JSON log line), `heartbeat.ping`, `check_setup` smoke command, `netsafe.safe_fetch` (the only way to fetch an untrusted URL) |
 | `apps/catalog/` | `/health` (keeps the `python` key; 503 if the DB is down) |
 | `apps/{sources,ingest,notify,stats,submissions}/` | Empty app shells, filled from L4 on |
 | `deploy/passenger_wsgi.py.example` | Template for the server app root (Phase D, do not deploy yet) |
@@ -128,10 +128,25 @@ MySQL 8 authentication.
 - Routes are written without `/job`. Generate URLs with `reverse()`, never hard-code `/job/...`.
 - Job-slug route goes last in `config/urls.py`. Reserved words: `api`, `out`, `health`, `static`, `sitemap.xml`.
 - Do not set `SECURE_PROXY_SSL_HEADER` until what Passenger forwards is confirmed on the host.
+- Fetch a URL that came from a feed or a form only with `apps.common.netsafe.safe_fetch`. No other module may open a network connection; a test enforces this.
 
 ## Next steps (Task Plan v3.1)
 
 L4 models and migrations (plus `email_outbox`, `rate_limit_hit`, and the CI check rejecting column drops or renames), then L4a common utilities (`ratelimit`, `safe_fetch`), L5 classifier.
+
+## Fetching untrusted URLs (L4a)
+
+`apps/common/netsafe.py` holds `safe_fetch(url)`, for `check_links` now and any preview or logo feature later. `/job/out/<id>` only redirects and never fetches, so it does not use it.
+
+On every hop it:
+
+1. allows only `http` on port 80 and `https` on port 443, and no credentials in the URL;
+2. resolves the hostname once and refuses unless every address returned is public (not loopback, private, link-local, multicast, reserved, IPv4-mapped, tunnelled, NAT64 or a cloud metadata address);
+3. connects to that exact address with the original `Host` header and TLS server name, so a second DNS answer is never used;
+4. follows redirects itself, at most 3, repeating the checks each time;
+5. applies a 5-second connect and read timeout, a 15-second total deadline and a 1 MiB size cap, and sends no cookies and a fixed user agent.
+
+It raises a `FetchError` subclass when it cannot fetch safely, and returns 4xx and 5xx answers for the caller to judge. It uses only the standard library, so it adds no dependency. In tests, pass `resolver=` and `transport=` fakes: no test may touch the network.
 
 ## Models and migrations (L4)
 
