@@ -13,7 +13,8 @@ yet (L4a and L7 onwards). Source of truth: System Design v2.1, Task Plan v3.1.
 | `config/urls.py` | Secret-path admin first, catalog routes, slug catch-all reserved for last |
 | `apps/common/` | `MonitoredCommand` (heartbeat, `GET_LOCK`, JSON log line), `heartbeat.ping`, `check_setup` smoke command |
 | `apps/catalog/` | `/health` (keeps the `python` key; 503 if the DB is down) |
-| `apps/{sources,ingest,notify,stats,submissions}/` | Empty app shells, filled from L4 on |
+| `apps/sources/` | `budget` (daily fetch budget per source). Collectors arrive from L7 |
+| `apps/{ingest,notify,stats,submissions}/` | App shells, filled from L4 on |
 | `deploy/passenger_wsgi.py.example` | Template for the server app root (Phase D, do not deploy yet) |
 | `requirements*.in / .txt` | Hash-pinned lockfiles, wheels-only install |
 
@@ -132,6 +133,16 @@ MySQL 8 authentication.
 ## Next steps (Task Plan v3.1)
 
 L4 models and migrations (plus `email_outbox`, `rate_limit_hit`, and the CI check rejecting column drops or renames), then L4a common utilities (`ratelimit`, `safe_fetch`), L5 classifier.
+
+## Fetch budget (L7)
+
+`apps/sources/budget.py` keeps every source inside its daily request limit (Remotive: 4).
+
+- **Rule:** scheduled requests may use `daily_fetch_limit - 1` a day. The last fetch is reserved for a retry inside a run or a manual run.
+- **Where it is stored:** nowhere of its own. What is spent is the sum of `SyncRun.http_requests` for the source since 00:00 UTC, so it survives restarts.
+- **Collectors:** call `budget.consume(run)` before every HTTP request, and `budget.consume(run, reserved=True)` for a retry or a manual run. Make the request only if it returns.
+- **When it is spent:** `consume` raises `BudgetExhaustedError`. If the run fetched nothing, call `budget.record_skip(run)`: the run is stored as `skipped_budget`, is not complete, and so can never expire a job. It returns `True`, and logs a warning, on the second skip in a row.
+- **No published limit:** 24 a day (the model default).
 
 ## Models and migrations (L4)
 
