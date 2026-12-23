@@ -79,7 +79,13 @@ _GLOBAL_UNICAST_V6 = ipaddress.ip_network("2000::/3")
 # explicit and a future change to ``is_global`` cannot open them.
 _METADATA_ADDRESSES = frozenset(
     ipaddress.ip_address(address)
-    for address in ("169.254.169.254", "169.254.170.2", "100.100.100.200", "fd00:ec2::254")
+    # NOSONAR: these literals are the block list itself, not a configured endpoint.
+    for address in (
+        "169.254.169.254",  # NOSONAR
+        "169.254.170.2",  # NOSONAR
+        "100.100.100.200",  # NOSONAR
+        "fd00:ec2::254",  # NOSONAR
+    )
 )
 
 
@@ -377,12 +383,12 @@ def _resolve_within(resolver: Resolver, deadline: float) -> Resolver:
     """
 
     def bounded(host: str, port: int) -> list[str]:
-        outcome: list[list[str] | BaseException] = []
+        outcome: list[list[str] | Exception] = []
 
         def lookup() -> None:
             try:
                 outcome.append(resolver(host, port))
-            except BaseException as exc:  # handed to the caller below
+            except Exception as exc:  # handed to the caller below
                 outcome.append(exc)
 
         worker = threading.Thread(target=lookup, name="netsafe-resolve", daemon=True)
@@ -391,7 +397,7 @@ def _resolve_within(resolver: Resolver, deadline: float) -> Resolver:
         if not outcome:
             raise FetchTimeoutError("resolving the host passed the total deadline")
         result = outcome[0]
-        if isinstance(result, BaseException):
+        if isinstance(result, Exception):
             raise result
         return result
 

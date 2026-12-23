@@ -238,10 +238,12 @@ def test_one_private_address_among_public_ones_refuses_the_request() -> None:
 
 
 def test_a_host_that_resolves_to_nothing_or_to_garbage_is_refused() -> None:
+    no_addresses = FakeResolver({"empty.example": []})
+    not_an_address = FakeResolver({"odd.example": ["not-an-ip"]})
     with pytest.raises(UnsafeURLError):
-        fetch("http://empty.example/", FakeResolver({"empty.example": []}))
+        fetch("http://empty.example/", no_addresses)
     with pytest.raises(UnsafeURLError):
-        fetch("http://odd.example/", FakeResolver({"odd.example": ["not-an-ip"]}))
+        fetch("http://odd.example/", not_an_address)
 
 
 @pytest.mark.parametrize(
@@ -410,8 +412,9 @@ def test_a_resolver_error_still_reaches_the_caller() -> None:
     def failing(host: str, port: int) -> list[str]:
         raise FetchFailedError("could not resolve the host")
 
+    transport = FakeTransport()
     with pytest.raises(FetchFailedError, match="could not resolve"):
-        safe_fetch("http://a.example/", resolver=failing, transport=FakeTransport())
+        safe_fetch("http://a.example/", resolver=failing, transport=transport)
 
 
 def test_a_name_that_does_not_resolve_is_a_fetch_error(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -541,7 +544,8 @@ def test_real_transport_connects_to_the_pinned_address_with_the_original_host(
     (headers,) = Handler.seen
     assert headers["host"] == f"pinned.invalid:{server_port}"  # the name, not the address
     assert headers["user-agent"] == netsafe.USER_AGENT
-    assert "NDCJobsBot" in netsafe.USER_AGENT and "nairobidevops.org" in netsafe.USER_AGENT
+    assert "NDCJobsBot" in netsafe.USER_AGENT
+    assert "nairobidevops.org" in netsafe.USER_AGENT
     assert headers["accept-encoding"] == "identity"
     assert not {"cookie", "authorization", "proxy-authorization", "referer"} & set(headers)
 
@@ -578,8 +582,9 @@ def test_real_transport_deadline_cuts_off_a_trickling_server(server_port: int, p
 
 
 def test_real_transport_refuses_to_start_after_the_deadline(server_port: int) -> None:
+    already_passed = time.monotonic() - 1
     with pytest.raises(FetchTimeoutError):
-        real_request(server_port, "/page", deadline=time.monotonic() - 1)
+        real_request(server_port, "/page", deadline=already_passed)
     assert Handler.seen == []
 
 
@@ -599,10 +604,10 @@ def test_real_transport_head_returns_no_body(server_port: int) -> None:
 
 def test_real_transport_reports_a_refused_connection() -> None:
     target = Target("http", "pinned.invalid", "127.0.0.1", 1, "/")
+    transport = netsafe.PinnedTransport()
+    deadline = time.monotonic() + 2
     with pytest.raises(FetchFailedError):
-        netsafe.PinnedTransport().request(
-            "GET", target, timeout=1.0, deadline=time.monotonic() + 2, max_bytes=10
-        )
+        transport.request("GET", target, timeout=1.0, deadline=deadline, max_bytes=10)
 
 
 def test_tls_connection_checks_the_certificate_against_the_hostname(
