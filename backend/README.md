@@ -112,8 +112,8 @@ make gate        # everything below, in this order
 | `make check-deploy` | `manage.py check --deploy` with production settings (`scripts/check_deploy.py`) |
 
 CI (`.github/workflows/backend-ci.yml`) runs the same targets, one step each, on every pull
-request and every push to `pre-staging` or `main` that touches `backend/`, against a MySQL 8.0
-service. A check that passes locally and fails there is a defect in the gate: add new checks
+request, and every push to `pre-staging` or `main`, that touches `backend/`, `tools/github-issues/`
+or the workflow file, against a MySQL 8.0 service. A check that passes locally and fails there is a defect in the gate: add new checks
 as a Makefile target first, then to `gate` and to the workflow. CI also runs `make test-tools`
 (the `tools/github-issues` tests, which validate the plan files).
 

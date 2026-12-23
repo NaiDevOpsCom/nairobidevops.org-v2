@@ -1,9 +1,14 @@
-"""Run ``manage.py check --deploy`` against production settings and judge the result.
+"""
+Run ``manage.py check --deploy`` against production settings and judge the result.
 
 Django exits 0 on warnings, so a new security warning would pass unnoticed. This
 wrapper fails on any finding that is not in ``EXPECTED``: the warnings we stage in
 deliberately (see the README, "Quality gates"). Remove an entry here in the same
 change that turns the setting on.
+
+It fails closed: the number of issues Django reports must equal the number of expected
+findings recognised, so a finding with no id, or in a format this script does not
+know, is a failure and never a silent pass.
 
 The secrets are generated for this run only, so no real one is needed and the weak-key
 warning (W009) cannot hide a real problem. The check does not open a database
@@ -17,7 +22,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
-import subprocess
+import subprocess  # nosec B404 - used once below with a fixed argument list
 import sys
 from pathlib import Path
 
@@ -29,15 +34,34 @@ EXPECTED = {
     "security.W021": "HSTS preload: off until include-subdomains is on",
 }
 
-FINDING = re.compile(r"\(([a-z_]+\.[A-Z]\d{3})\)")
+# "System check identified no issues (0 silenced)." / "... identified 3 issues (...)."
+SUMMARY = re.compile(r"^System check identified (no|\d+) issues? \(", re.MULTILINE)
+# Django prints one finding per line as "<object>: (<id>) <message>" or, for a check
+# with no id, "<object>: <message>". Hints follow on tab-indented lines.
+FINDING = re.compile(r"^(?!System check identified)\S[^\n]*?: \S.*$", re.MULTILINE)
+
+
+def _is_expected(line: str) -> bool:
+    return any(f": ({check}) " in line for check in EXPECTED)
 
 
 def unexpected_findings(output: str) -> list[str]:
-    """Return the check ids in ``output`` that are not expected, sorted and unique."""
-    return sorted(set(FINDING.findall(output)) - set(EXPECTED))
+    """Return a description of everything in ``output`` that should fail the gate."""
+    summary = SUMMARY.search(output)
+    if summary is None:
+        return ["no 'System check identified ...' summary line in the output"]
+    total = 0 if summary[1] == "no" else int(summary[1])
+    findings = FINDING.findall(output)
+    unexpected = [line for line in findings if not _is_expected(line)]
+    accepted = len(findings) - len(unexpected)
+    if not unexpected and accepted != total:
+        # Something was reported in a form this script does not recognise.
+        return [f"Django reported {total} issue(s) but {accepted} were recognised as expected"]
+    return unexpected
 
 
 def run_deploy_check() -> tuple[int, str]:
+    """Run the deploy check in a child process with production settings."""
     env = {
         **os.environ,
         # Pin the selector module: an inherited DJANGO_SETTINGS_MODULE (pytest sets
@@ -49,7 +73,9 @@ def run_deploy_check() -> tuple[int, str]:
         "ALLOWED_HOSTS": "nairobidevops.org",
         "FORCE_SCRIPT_NAME": "/job",
     }
-    result = subprocess.run(
+    # Safe: the argument list is fixed, no shell is involved, and nothing in it
+    # comes from user input. The interpreter is the one running this script.
+    result = subprocess.run(  # nosec B603
         [sys.executable, "manage.py", "check", "--deploy"],
         cwd=BACKEND_DIR,
         env=env,
@@ -61,6 +87,7 @@ def run_deploy_check() -> tuple[int, str]:
 
 
 def main() -> int:
+    """Print Django's output and return the exit status for the gate."""
     status, output = run_deploy_check()
     print(output.strip())
     if status != 0:
@@ -68,7 +95,9 @@ def main() -> int:
         return 1
     unexpected = unexpected_findings(output)
     if unexpected:
-        print(f"check-deploy: unexpected findings: {', '.join(unexpected)}")
+        print("check-deploy: FAILED, unexpected findings:")
+        for line in unexpected:
+            print(f"  {line}")
         return 1
     print("check-deploy: OK (only the expected staged warnings)")
     return 0

@@ -64,4 +64,5 @@ jobs:
         run: npm run build:ci
 
   # Backend checks (ruff, mypy, pytest on MySQL, pip-audit, deploy check) live in
-  # backend-ci.yml and run only when backend/ changes.
+  # backend-ci.yml and run when backend/, tools/github-issues/ or that workflow
+  # file changes.
