@@ -74,8 +74,10 @@ def test_a_successful_run_leaves_one_finished_row(pings: list[str]) -> None:
     assert run.outcome == CommandRun.Outcome.SUCCESS
     assert run.counts == {"fetched": 12, "accepted": 9, "source": "remotive"}
     assert run.error == ""
-    assert run.finished_at is not None and run.finished_at >= run.started_at
-    assert run.duration_ms is not None and run.duration_ms >= 0
+    assert run.finished_at is not None
+    assert run.finished_at >= run.started_at
+    assert run.duration_ms is not None
+    assert run.duration_ms >= 0
     assert len(run.run_id) == 12
     assert pings == ["/start", ""]
 
