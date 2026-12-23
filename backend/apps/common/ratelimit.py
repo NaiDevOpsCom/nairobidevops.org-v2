@@ -16,6 +16,9 @@ Rules for callers:
   window never straddles the midnight key rotation.
 * Call ``hit`` outside ``transaction.atomic()`` where possible: a rollback would undo
   the count, and the row lock is held until the transaction ends.
+* For a limit that counts failures only (admin login), ``hit`` before the attempt and
+  ``release`` after a success. ``check`` reads the budget but reserves nothing, so it
+  must not be the gate.
 
 System Design v2.1 section 8 (Rate limiting), Task Plan v3.1 L4a.
 """
@@ -34,6 +37,7 @@ from typing import Any
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
+from django.db import models, transaction
 from django.http import HttpRequest, JsonResponse
 from django.http.response import HttpResponseBase
 from django.utils import timezone
@@ -86,6 +90,19 @@ def key_hash(identifier: str, day: date) -> str:
 # --- counting ---------------------------------------------------------------------
 
 
+def _aware(now: datetime | None) -> datetime:
+    """Return ``now`` (default: the current time), refusing a naive value.
+
+    A naive datetime would be read as server-local time and put the window and the
+    daily key on the wrong side of UTC midnight.
+    """
+    if now is None:
+        return timezone.now()
+    if timezone.is_naive(now):
+        raise ValueError("now must be timezone-aware")
+    return now
+
+
 def _window(now: datetime, window: int) -> tuple[datetime, int]:
     """Return the start of the window containing ``now`` and the seconds until it ends."""
     if window <= 0 or DAY_SECONDS % window:
@@ -95,10 +112,10 @@ def _window(now: datetime, window: int) -> tuple[datetime, int]:
     return datetime.fromtimestamp(start, UTC), start + window - timestamp
 
 
-def _lookup(scope: str, identifier: str, window: int, now: datetime | None) -> dict[str, Any]:
+def _lookup(scope: str, identifier: str, window: int, now: datetime) -> dict[str, Any]:
     if not scope or len(scope) > MAX_SCOPE_LENGTH:
         raise ValueError(f"scope must be 1 to {MAX_SCOPE_LENGTH} characters")
-    start, _ = _window(now or timezone.now(), window)
+    start, _ = _window(now, window)
     return {"scope": scope, "key_hash": key_hash(identifier, start.date()), "window_start": start}
 
 
@@ -111,12 +128,14 @@ def hit(
     per-username admin limit). ``window`` is in seconds. The event is counted even when
     it is denied, so a client that keeps hammering stays blocked until the window ends.
     """
-    current = now or timezone.now()
+    current = _aware(now)
     lookup = _lookup(scope, identifier, window, current)
-    increment(RateLimitHit, lookup, "count")
-    # Read back after our own increment: every concurrent caller sees a count that
-    # includes itself, so at most ``limit`` callers can be allowed.
-    count = RateLimitHit.objects.values_list("count", flat=True).get(**lookup)
+    # One transaction: the upsert takes the row lock and keeps it until commit, so
+    # the read returns this caller's own count and never one that a concurrent
+    # worker has already pushed higher. Exactly ``limit`` callers are allowed.
+    with transaction.atomic():
+        increment(RateLimitHit, lookup, "count")
+        count = RateLimitHit.objects.values_list("count", flat=True).get(**lookup)
     if count == limit + 1:  # log the first denial only, and never the identifier
         logger.warning("rate limit exceeded scope=%s key=%s", scope, lookup["key_hash"][:8])
     return Outcome(count <= limit, max(limit - count, 0), _window(current, window)[1])
@@ -125,15 +144,35 @@ def hit(
 def check(
     scope: str, identifier: str, limit: int, window: int, *, now: datetime | None = None
 ) -> Outcome:
-    """Report the budget without counting anything.
+    """Report the budget without counting anything. For display, not for enforcement.
 
-    For limits that count failures only (admin login): ``check`` before the attempt,
-    ``hit`` after it fails. ``allowed`` means one more ``hit`` would still be allowed.
+    ``allowed`` means one more ``hit`` would still be allowed at the moment of the
+    read. Nothing is reserved, so several concurrent requests can all see ``allowed``;
+    gate on ``hit`` (with ``release`` where successes must not count).
     """
-    current = now or timezone.now()
+    current = _aware(now)
     lookup = _lookup(scope, identifier, window, current)
     count = RateLimitHit.objects.filter(**lookup).values_list("count", flat=True).first() or 0
     return Outcome(count < limit, max(limit - count, 0), _window(current, window)[1])
+
+
+def release(scope: str, identifier: str, window: int, *, now: datetime | None = None) -> bool:
+    """Give back one ``hit`` in the current window. Returns whether a count was returned.
+
+    For limits that count failures only: every attempt reserves budget with ``hit``
+    first, so concurrent attempts cannot exceed the limit, and a successful attempt
+    returns its reservation here. The decrement is one atomic statement and never
+    takes the count below zero.
+
+        outcome = hit("admin_login_ip", ip, limit, window)
+        if not outcome.allowed:
+            return too_many_requests(outcome)
+        if credentials_are_valid:
+            release("admin_login_ip", ip, window)
+    """
+    lookup = _lookup(scope, identifier, window, _aware(now))
+    updated = RateLimitHit.objects.filter(count__gt=0, **lookup).update(count=models.F("count") - 1)
+    return updated == 1
 
 
 def reset(scope: str, identifier: str, *, now: datetime | None = None) -> int:
@@ -142,7 +181,7 @@ def reset(scope: str, identifier: str, *, now: datetime | None = None) -> int:
     Older rows cannot be matched (the key has rotated) and are already outside every
     window, so they are left for ``purge_expired``.
     """
-    day = (now or timezone.now()).astimezone(UTC).date()
+    day = _aware(now).astimezone(UTC).date()
     deleted, _ = RateLimitHit.objects.filter(
         scope=scope, key_hash=key_hash(identifier, day)
     ).delete()
@@ -152,9 +191,10 @@ def reset(scope: str, identifier: str, *, now: datetime | None = None) -> int:
 def purge_expired(*, now: datetime | None = None, batch_size: int = PURGE_BATCH_SIZE) -> int:
     """Delete counters older than 24 hours, in small batches. Returns the rows deleted.
 
-    Called by the nightly ``purge_old`` command.
+    For the nightly ``purge_old`` command (L14B), which does not exist yet: until it
+    does, nothing calls this on a schedule.
     """
-    cutoff = (now or timezone.now()) - RETENTION
+    cutoff = _aware(now) - RETENTION
     total = 0
     while True:
         ids = list(

@@ -4,8 +4,11 @@ import hashlib
 import hmac
 import ipaddress
 import logging
+import secrets
 import threading
+import time
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
 import pytest
 from django.core.exceptions import ImproperlyConfigured
@@ -34,9 +37,10 @@ def request_from(remote_addr: str | None, **headers: str) -> HttpRequest:
 
 
 def test_key_is_hmac_of_the_daily_key(settings: pytest.FixtureRequest) -> None:
-    settings.RATELIMIT_MASTER_SECRET = "master"  # type: ignore[attr-defined]  # noqa: S105
+    master = secrets.token_urlsafe(32)
+    settings.RATELIMIT_MASTER_SECRET = master  # type: ignore[attr-defined]
     day = date(2026, 12, 23)
-    daily_key = hmac.new(b"master", b"2026-12-23", hashlib.sha256).digest()
+    daily_key = hmac.new(master.encode(), b"2026-12-23", hashlib.sha256).digest()
     expected = hmac.new(daily_key, CLIENT.encode(), hashlib.sha256).hexdigest()
     assert ratelimit.key_hash(CLIENT, day) == expected
     assert len(expected) == 64
@@ -48,7 +52,7 @@ def test_key_differs_per_day_per_client_and_per_secret(settings: pytest.FixtureR
     assert today == ratelimit.key_hash(CLIENT, day)  # stable within a day
     assert today != ratelimit.key_hash(CLIENT, day + timedelta(days=1))
     assert today != ratelimit.key_hash("203.0.113.8", day)
-    settings.RATELIMIT_MASTER_SECRET = "another-secret"  # type: ignore[attr-defined]  # noqa: S105
+    settings.RATELIMIT_MASTER_SECRET = secrets.token_urlsafe(32)  # type: ignore[attr-defined]
     assert today != ratelimit.key_hash(CLIENT, day)
 
 
@@ -126,6 +130,38 @@ def test_scope_must_fit_the_column(scope: str) -> None:
         ratelimit.hit(scope, CLIENT, 3, 3600, now=NOON)
 
 
+def test_naive_datetimes_are_refused() -> None:
+    naive = NOON.replace(tzinfo=None)
+    for call in (
+        lambda: ratelimit.hit("submit_hour", CLIENT, 3, 3600, now=naive),
+        lambda: ratelimit.check("submit_hour", CLIENT, 3, 3600, now=naive),
+        lambda: ratelimit.release("submit_hour", CLIENT, 3600, now=naive),
+        lambda: ratelimit.reset("submit_hour", CLIENT, now=naive),
+        lambda: ratelimit.purge_expired(now=naive),
+    ):
+        with pytest.raises(ValueError, match="timezone-aware"):
+            call()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_release_returns_a_reservation_so_only_failures_count() -> None:
+    """The admin login flow: hit before the attempt, release after a success."""
+    args = ("admin_login_ip", CLIENT, 5, 900)
+    assert not ratelimit.release("admin_login_ip", CLIENT, 900, now=NOON)  # nothing to return
+    assert not RateLimitHit.objects.exists()
+
+    for _ in range(20):  # successful logins never use up the budget
+        assert ratelimit.hit(*args, now=NOON).allowed
+        assert ratelimit.release("admin_login_ip", CLIENT, 900, now=NOON)
+    assert RateLimitHit.objects.get().count == 0
+    assert not ratelimit.release("admin_login_ip", CLIENT, 900, now=NOON)  # never below zero
+    assert RateLimitHit.objects.get().count == 0
+
+    for _ in range(5):  # failures keep their reservation
+        assert ratelimit.hit(*args, now=NOON).allowed
+    assert not ratelimit.hit(*args, now=NOON).allowed  # the sixth attempt is refused
+
+
 @pytest.mark.django_db(transaction=True)
 def test_check_reports_without_counting_and_reset_clears() -> None:
     assert ratelimit.check("admin_login_user", "amina", 5, 900, now=NOON).remaining == 5
@@ -143,19 +179,24 @@ def test_check_reports_without_counting_and_reset_clears() -> None:
     assert RateLimitHit.objects.count() == 1  # the other user is untouched
 
 
-@pytest.mark.django_db(transaction=True)
-def test_concurrent_hits_from_several_workers_never_lose_a_count() -> None:
-    workers, per_worker, limit = 8, 25, 60
-    allowed: list[bool] = []
+def _hit_from_workers(
+    workers: int, per_worker: int, limit: int, *, release: bool = False
+) -> list[ratelimit.Outcome]:
+    """Hit one key from ``workers`` threads that all start together."""
+    outcomes: list[ratelimit.Outcome] = []
     errors: list[BaseException] = []
     lock = threading.Lock()
+    start = threading.Barrier(workers)
 
     def worker() -> None:
         try:
+            start.wait(timeout=30)
             for _ in range(per_worker):
                 outcome = ratelimit.hit("submit_hour", CLIENT, limit, 3600, now=NOON)
                 with lock:
-                    allowed.append(outcome.allowed)
+                    outcomes.append(outcome)
+                if release and outcome.allowed:
+                    ratelimit.release("submit_hour", CLIENT, 3600, now=NOON)
         except BaseException as exc:
             errors.append(exc)
         finally:
@@ -168,8 +209,46 @@ def test_concurrent_hits_from_several_workers_never_lose_a_count() -> None:
     for thread in threads:
         thread.join()
     assert errors == []
-    assert RateLimitHit.objects.get().count == workers * per_worker
-    assert allowed.count(True) == limit  # exactly the budget, never more
+    return outcomes
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("limit", [1, 7, 40])
+def test_concurrent_hits_from_several_workers_never_lose_a_count(limit: int) -> None:
+    workers, per_worker = 8, 10
+    outcomes = _hit_from_workers(workers, per_worker, limit)
+    assert RateLimitHit.objects.get().count == workers * per_worker  # no count lost
+    allowed = [outcome for outcome in outcomes if outcome.allowed]
+    # Each caller is judged on its own count: exactly the budget is allowed, and the
+    # allowed callers saw every remaining value once. A caller that read another
+    # worker's count would repeat a value and deny a request still within the limit.
+    assert sorted(outcome.remaining for outcome in allowed) == list(range(limit))
+    assert all(outcome.remaining == 0 for outcome in outcomes if not outcome.allowed)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_each_caller_is_judged_on_its_own_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Deterministic version of the race: every worker pauses between its increment
+    and its read. If the read were not tied to the increment, all eight would read 8
+    and a limit of 7 would deny every one of them."""
+    real_increment = ratelimit.increment
+
+    def slow_increment(*args: Any, **kwargs: Any) -> None:
+        real_increment(*args, **kwargs)
+        time.sleep(0.05)
+
+    monkeypatch.setattr(ratelimit, "increment", slow_increment)
+    outcomes = _hit_from_workers(8, 1, 7)
+    assert sorted(outcome.remaining for outcome in outcomes if outcome.allowed) == list(range(7))
+    assert sum(not outcome.allowed for outcome in outcomes) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_reservations_never_exceed_the_limit_and_all_come_back() -> None:
+    """Hit-then-release from several workers: the count returns to exactly zero."""
+    outcomes = _hit_from_workers(8, 10, 3, release=True)
+    assert any(outcome.allowed for outcome in outcomes)
+    assert RateLimitHit.objects.get().count == sum(not outcome.allowed for outcome in outcomes)
 
 
 # --- purge ------------------------------------------------------------------------

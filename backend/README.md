@@ -1,8 +1,8 @@
 # NDC Jobs Backend (Django)
 
 Task Plan v3.1 steps **L1 to L6**: settings, mount parity, models and migrations, the role
-classifier and the eligibility rules. Collectors, pipeline, the real API and pages are not here
-yet (L4a and L7 onwards). Source of truth: System Design v2.1, Task Plan v3.1.
+classifier and the eligibility rules, plus the rate limiter from L4a. Collectors, pipeline, the
+real API and pages are not here yet (the rest of L4a, and L7 onwards). Source of truth: System Design v2.1, Task Plan v3.1.
 
 ## What is in the scaffold
 
@@ -132,7 +132,7 @@ MySQL 8 authentication.
 
 ## Next steps (Task Plan v3.1)
 
-L4 models and migrations (plus `email_outbox`, `rate_limit_hit`, and the CI check rejecting column drops or renames), then L4a common utilities (`ratelimit`, `safe_fetch`), L5 classifier.
+L4 models and migrations (plus `email_outbox`, `rate_limit_hit`, and the CI check rejecting column drops or renames), then L4a common utilities (`ratelimit` is done; `safe_fetch` and the cache helpers remain), L5 classifier.
 
 ## Rate limiting (L4a)
 
@@ -141,8 +141,9 @@ L4 models and migrations (plus `email_outbox`, `rate_limit_hit`, and the CI chec
 - **Key:** `HMAC-SHA256(daily_key, client)` with `daily_key = HMAC-SHA256(RATELIMIT_MASTER_SECRET, utc_date)`. Stored values cannot be reversed to an address, and one day's values cannot be linked to the next. `RATELIMIT_MASTER_SECRET` is required in staging and production.
 - **Client address:** `REMOTE_ADDR`. `CF-Connecting-IP` is read only when the peer is inside `CLOUDFLARE_IP_RANGES`. IPv6 clients are limited per /64.
 - **Rules** (`RATE_LIMITS`, name -> limit and window): `submit_hour` 3 per hour, `submit_day` 10 per day, `submit_confirm` 10 per hour, `admin_login_ip` and `admin_login_user` 5 failures per 15 minutes. Windows are fixed, aligned to UTC, and must divide a day evenly.
-- **Views:** `@rate_limited("submit_hour", "submit_day")` answers 429 with `Retry-After`. For limits that count failures only, call `check()` before the attempt and `hit()` after a failure; `reset()` clears a block.
-- **Retention:** `purge_expired()` deletes rows older than 24 hours in batches of 500. The `purge_old` command (L14) calls it.
+- **Views:** `@rate_limited("submit_hour", "submit_day")` answers 429 with `Retry-After`. For limits that count failures only (admin login), call `hit()` before the attempt and `release()` after a success, so concurrent attempts cannot exceed the limit. `check()` only reads the budget; `reset()` clears a block.
+- **Retention:** `purge_expired()` deletes rows older than 24 hours in batches of 500. **Nothing schedules it yet:** the `purge_old` command (L14B) will call it.
+- **Not wired in yet:** no view uses the limiter until the submission API (L16B) and the admin login (L13C) land.
 
 ## Models and migrations (L4)
 
