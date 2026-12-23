@@ -28,13 +28,18 @@ export function Pagination({
         disabled={page === 1}
         className={`${edge} disabled:opacity-40 disabled:cursor-not-allowed`}
       >
-        <span aria-hidden="true">← </span>
-        Prev
+        <span aria-hidden="true">←</span> Prev
       </button>
 
       {start > 1 && (
         <>
-          <button onClick={() => onPage(1)} aria-label="Page 1" className={edge}>
+          <button
+            onClick={() => {
+              onPage(1);
+            }}
+            aria-label="Page 1"
+            className={edge}
+          >
             1
           </button>
           {start > 2 && (
@@ -70,7 +75,9 @@ export function Pagination({
             </span>
           )}
           <button
-            onClick={() => onPage(totalPages)}
+            onClick={() => {
+              onPage(totalPages);
+            }}
             aria-label={`Page ${totalPages}`}
             className={edge}
           >
@@ -84,8 +91,7 @@ export function Pagination({
         disabled={page === totalPages}
         className={`${edge} disabled:opacity-40 disabled:cursor-not-allowed`}
       >
-        Next
-        <span aria-hidden="true"> →</span>
+        Next <span aria-hidden="true">→</span>
       </button>
     </nav>
   );

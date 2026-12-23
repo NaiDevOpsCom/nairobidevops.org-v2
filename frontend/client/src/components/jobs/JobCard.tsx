@@ -197,8 +197,7 @@ export function JobCard({ job }: { readonly job: Job }) {
                   : "border border-primary text-primary hover:bg-primary hover:text-primary-foreground",
               ].join(" ")}
             >
-              Apply
-              <span aria-hidden="true">&nbsp;→</span>
+              Apply<span aria-hidden="true">&nbsp;→</span>
               {/* Every card has an Apply link; name the role so a list of links makes sense. */}
               <span className="sr-only">
                 {" "}

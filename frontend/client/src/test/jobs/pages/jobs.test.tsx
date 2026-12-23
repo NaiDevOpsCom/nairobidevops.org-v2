@@ -416,7 +416,9 @@ describe("jobs page: accessibility and layout", () => {
   it("labels the quick filters as a group and the sidebar as a Filters landmark", async () => {
     const { container } = await mount(<Jobs />);
 
-    const group = container.querySelector('[role="group"][aria-label="Quick filters"]');
+    const group = [...container.querySelectorAll("fieldset")].find(
+      (f) => f.querySelector("legend")?.textContent === "Quick filters"
+    );
     expect(group?.querySelectorAll("button[aria-pressed]").length).toBeGreaterThan(1);
     expect(container.querySelector('aside[aria-label="Filters"]')).not.toBeNull();
   });

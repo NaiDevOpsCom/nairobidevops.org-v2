@@ -151,11 +151,8 @@ export default function Jobs() {
           </div>
 
           {/* Quick filter pills */}
-          <div
-            role="group"
-            aria-label="Quick filters"
-            className="flex flex-wrap items-center justify-center gap-2 pt-1"
-          >
+          <fieldset className="flex flex-wrap items-center justify-center gap-2 pt-1 m-0 min-w-0 border-0 px-0 pb-0">
+            <legend className="sr-only">Quick filters</legend>
             {LOCATION_OPTIONS.map(({ label, value }) => {
               const active = filters.location_type.includes(value);
               return (
@@ -191,10 +188,9 @@ export default function Jobs() {
                   : "border-border text-muted-foreground bg-card hover:bg-accent",
               ].join(" ")}
             >
-              <span aria-hidden="true">✓ </span>
-              Africa-friendly
+              <span aria-hidden="true">✓</span> Africa-friendly
             </button>
-          </div>
+          </fieldset>
         </div>
       </section>
 
