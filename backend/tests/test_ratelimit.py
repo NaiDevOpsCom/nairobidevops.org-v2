@@ -16,7 +16,7 @@ from django.db import close_old_connections, connection
 from django.http import HttpRequest, HttpResponse
 from django.test import RequestFactory
 
-from apps.common import ratelimit
+from apps.common import ratelimit, upsert
 from apps.common.models import RateLimitHit
 
 NOON = datetime(2026, 12, 23, 12, 0, 30, tzinfo=UTC)
@@ -231,7 +231,7 @@ def test_each_caller_is_judged_on_its_own_count(monkeypatch: pytest.MonkeyPatch)
     """Deterministic version of the race: every worker pauses between its increment
     and its read. If the read were not tied to the increment, all eight would read 8
     and a limit of 7 would deny every one of them."""
-    real_increment = ratelimit.increment
+    real_increment = upsert.increment
 
     def slow_increment(*args: Any, **kwargs: Any) -> None:
         real_increment(*args, **kwargs)
