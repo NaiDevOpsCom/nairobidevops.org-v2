@@ -3,7 +3,7 @@
 Covers every change made through the ORM one object at a time: an admin edit, a
 sync that saves a job, an expiry that saves a job. ``QuerySet.update()`` and the
 ``bulk_*`` methods send no signal, so code that uses them calls
-``cachekeys.bump_version()`` itself when it has changed something.
+``cachekeys.bump_version_on_commit()`` itself when it has changed something.
 """
 
 from __future__ import annotations

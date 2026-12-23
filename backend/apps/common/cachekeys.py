@@ -24,6 +24,7 @@ import secrets
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from urllib.parse import urlencode
 
 from django.conf import settings
@@ -43,7 +44,9 @@ VERSION_KEY = f"{PREFIX}:cache-version"
 LISTING_MULTI = frozenset({"track", "role_type", "location_type", "eligibility"})
 LISTING_SINGLE = frozenset({"q", "experience", "posted_within", "sort", "page", "per_page"})
 LISTING_INTEGERS = frozenset({"page", "per_page"})
-LISTING_DEFAULTS = {"sort": "newest", "page": "1", "per_page": "20"}
+LISTING_DEFAULTS: Mapping[str, str] = MappingProxyType(
+    {"sort": "newest", "page": "1", "per_page": "20"}
+)
 LISTING_MAX_Q = 100
 
 
@@ -77,13 +80,22 @@ def bump_version() -> str:
     Call it after a sync that changed a job, after expiry, and after an admin edit.
     Saving or deleting a ``Job`` through the ORM does this already (see
     ``apps.catalog.signals``); code that changes jobs with ``QuerySet.update()`` or
-    ``bulk_*`` sends no signal and must call this itself. Never raises.
+    ``bulk_*`` sends no signal and must call ``bump_version_on_commit()`` itself.
+
+    Never raises. If the new version cannot be written (a full disk or quota), the
+    old one is deleted instead, which invalidates just the same and needs no space.
+    Only when that fails too does the old version stay in force, and the error is
+    logged; entries then live until their own timeout, at most ten minutes.
     """
     token = _new_token()
     try:
         cache.set(VERSION_KEY, token, timeout=None)
     except OSError:
-        logger.exception("cache version could not be bumped")
+        logger.exception("cache version could not be written; deleting it instead")
+        try:
+            cache.delete(VERSION_KEY)
+        except OSError:
+            logger.exception("cache version could not be bumped: stale entries remain")
     return token
 
 
@@ -170,22 +182,29 @@ def _canonical_int(value: str) -> str:
 # --- what may be cached -------------------------------------------------------------
 
 _NEVER_SHARED = ("private", "no-store", "no-cache")
+# The keys are built from the URL alone, so a response that varies on any other
+# request header cannot share an entry. Compression is applied after the cache.
+_VARY_ALLOWED = frozenset({"accept-encoding"})
 
 
 def is_cacheable(request: HttpRequest, response: HttpResponseBase) -> bool:
     """Say whether ``response`` may be stored in the shared cache.
 
-    Only a complete, successful answer to a GET or HEAD that is the same for every
-    visitor. A response that sets a cookie is never cached: it would hand one
-    visitor's cookie, such as a session or CSRF token, to everyone after them.
+    Only a complete, successful answer to a GET that is the same for every visitor.
+    A response that sets a cookie is never cached: it would hand one visitor's
+    cookie, such as a session or CSRF token, to everyone after them. Nor is one that
+    varies on a request header (``Cookie``, ``Authorization``, ``*``), since the
+    keys do not include headers. HEAD is refused so a bodyless answer can never be
+    stored under the key a GET reads.
     """
-    if request.method not in {"GET", "HEAD"} or response.status_code != 200:
+    if request.method != "GET" or response.status_code != 200:
         return False
     if getattr(response, "streaming", False):
         return False
     if response.cookies or response.has_header("Set-Cookie"):
         return False
-    if "cookie" in response.get("Vary", "").lower():
+    vary = {item.strip().lower() for item in response.get("Vary", "").split(",") if item.strip()}
+    if not vary <= _VARY_ALLOWED:
         return False
     cache_control = response.get("Cache-Control", "").lower()
     return not any(directive in cache_control for directive in _NEVER_SHARED)

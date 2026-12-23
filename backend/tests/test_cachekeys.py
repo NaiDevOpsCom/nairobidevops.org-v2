@@ -137,6 +137,30 @@ def test_an_unusable_cache_directory_never_raises(
     assert "could not be" in caplog.text
 
 
+def test_a_bump_that_cannot_be_written_still_invalidates(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A full disk: reads and deletes work, writes fail."""
+    key = cachekeys.job_page_key("a-1")
+    cache.set(key, "old page")
+
+    def disk_full(*args: Any, **kwargs: Any) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(caches["default"], "set", disk_full)
+    cachekeys.bump_version()
+    assert "deleting it instead" in caplog.text
+    monkeypatch.undo()
+
+    assert cachekeys.job_page_key("a-1") != key
+    assert cache.get(cachekeys.job_page_key("a-1")) is None  # the old page is not served
+
+
+def test_listing_defaults_cannot_be_mutated() -> None:
+    with pytest.raises(TypeError):
+        cachekeys.LISTING_DEFAULTS["sort"] = "relevance"  # type: ignore[index]
+
+
 # --- listing keys -------------------------------------------------------------------
 
 
@@ -239,7 +263,11 @@ def test_the_bump_waits_for_the_commit(django_capture_on_commit_callbacks: Any) 
 def test_plain_successful_get_is_cacheable() -> None:
     request = RequestFactory().get("/api/jobs")
     assert cachekeys.is_cacheable(request, JsonResponse({"jobs": []}))
-    assert cachekeys.is_cacheable(RequestFactory().head("/api/jobs"), HttpResponse("ok"))
+
+
+def test_head_is_not_cacheable() -> None:
+    """A bodyless HEAD answer must never be stored under the key a GET reads."""
+    assert not cachekeys.is_cacheable(RequestFactory().head("/api/jobs"), HttpResponse("ok"))
 
 
 def test_a_response_that_sets_a_cookie_is_never_cacheable() -> None:
@@ -256,9 +284,20 @@ def test_a_response_that_sets_a_cookie_is_never_cacheable() -> None:
     deleting.delete_cookie("sessionid")  # still a Set-Cookie header
     assert not cachekeys.is_cacheable(request, deleting)
 
-    varies = HttpResponse("page")
-    varies["Vary"] = "Accept-Encoding, Cookie"
-    assert not cachekeys.is_cacheable(request, varies)
+
+@pytest.mark.parametrize(
+    "vary", ["Cookie", "Accept-Encoding, Cookie", "Authorization", "*", "Accept-Language"]
+)
+def test_a_response_that_varies_on_a_request_header_is_not_cacheable(vary: str) -> None:
+    response = HttpResponse("page")
+    response["Vary"] = vary
+    assert not cachekeys.is_cacheable(RequestFactory().get("/a-1"), response)
+
+
+def test_varying_on_compression_alone_is_cacheable() -> None:
+    response = HttpResponse("page")
+    response["Vary"] = "Accept-Encoding"
+    assert cachekeys.is_cacheable(RequestFactory().get("/a-1"), response)
 
 
 @pytest.mark.parametrize("status", [201, 301, 302, 400, 404, 410, 429, 500, 503])
@@ -268,7 +307,7 @@ def test_only_status_200_is_cacheable(status: int) -> None:
 
 
 @pytest.mark.parametrize("method", ["post", "put", "patch", "delete"])
-def test_only_get_and_head_are_cacheable(method: str) -> None:
+def test_only_get_is_cacheable(method: str) -> None:
     request = getattr(RequestFactory(), method)("/api/submit")
     assert not cachekeys.is_cacheable(request, HttpResponse("ok"))
 

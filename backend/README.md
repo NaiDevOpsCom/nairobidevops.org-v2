@@ -128,7 +128,7 @@ MySQL 8 authentication.
 - Routes are written without `/job`. Generate URLs with `reverse()`, never hard-code `/job/...`.
 - Job-slug route goes last in `config/urls.py`. Reserved words: `api`, `out`, `health`, `static`, `sitemap.xml`.
 - Do not set `SECURE_PROXY_SSL_HEADER` until what Passenger forwards is confirmed on the host.
-- Build every cache key with `apps.common.cachekeys`, never by hand, so the version bump invalidates it. Code that changes jobs with `QuerySet.update()` or `bulk_*` calls `cachekeys.bump_version()` itself.
+- Build every cache key with `apps.common.cachekeys`, never by hand, so the version bump invalidates it. Code that changes jobs with `QuerySet.update()` or `bulk_*` calls `cachekeys.bump_version_on_commit()` itself, so the bump lands after the change is visible to other workers.
 
 ## Next steps (Task Plan v3.1)
 
