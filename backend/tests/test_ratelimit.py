@@ -57,7 +57,7 @@ def test_key_differs_per_day_per_client_and_per_secret(settings: pytest.FixtureR
 
 
 def test_key_needs_the_master_secret(settings: pytest.FixtureRequest) -> None:
-    settings.RATELIMIT_MASTER_SECRET = str()  # type: ignore[attr-defined]  # unset
+    settings.RATELIMIT_MASTER_SECRET = None  # type: ignore[attr-defined]  # not configured
     with pytest.raises(ImproperlyConfigured):
         ratelimit.key_hash(CLIENT, date(2026, 12, 23))
 
