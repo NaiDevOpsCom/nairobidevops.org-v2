@@ -148,9 +148,7 @@ def test_posted_within_filter() -> None:
     day_ids = {j["id"] for j in day["jobs"]}
     day_cutoff = now - windows["24h"]
     older_ids = [
-        j["id"]
-        for j in all_jobs["jobs"]
-        if datetime.fromisoformat(j["posted_at"]) < day_cutoff
+        j["id"] for j in all_jobs["jobs"] if datetime.fromisoformat(j["posted_at"]) < day_cutoff
     ]
     assert older_ids, "expected at least one seed job older than 24h"
     assert not (set(older_ids) & day_ids), "an older job leaked into the 24h window"
