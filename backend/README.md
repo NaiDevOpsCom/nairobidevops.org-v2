@@ -1,8 +1,8 @@
 # NDC Jobs Backend (Django)
 
-Task Plan v3.1 steps **L1 to L6**: settings, mount parity, models and migrations, the role
+Task Plan steps **L1 to L6**: settings, mount parity, models and migrations, the role
 classifier and the eligibility rules. Collectors, pipeline, the real API and pages are not here
-yet (L4a and L7 onwards). Source of truth: System Design v2.1, Task Plan v3.1.
+yet (L4a and L7 onwards). Source of truth: `docs/system-design.md`, `docs/task-plan.md`.
 
 ## What is in the scaffold
 
@@ -76,14 +76,18 @@ In `frontend/vite.config.ts`, inside `server`:
 ```ts
 server: {
   proxy: {
-    "/job": {
+    // Regex key mirrors Apache's ^/?job(/|$) rule: "/jobs" stays React.
+    "^/job(/|$)": {
       target: "http://127.0.0.1:8000",
-      changeOrigin: true,
+      changeOrigin: false,
       rewrite: (path) => path.replace(/^\/job/, ""),
     },
   },
 },
 ```
+
+A plain `"/job"` key would also capture `/jobs`, the React listing. See `docs/task-plan.md` L3
+and `docs/system-design.md` section 3.
 
 Then run the frontend as usual and check **through the proxy**:
 
@@ -98,20 +102,20 @@ If the admin loads but its CSS or login redirect points at `/static/` or `/admin
 ## Quality gates
 
 ```bash
-make gate        # ruff, ruff format --check, mypy, pytest, manage.py check, pip check, pip-audit
+make gate        # ruff, ruff format --check, mypy, pytest, manage.py check, deploy check, pip check, pip-audit
 ```
 
 The full suite needs MySQL 8: the model and FULLTEXT tests create `test_ndc_jobs_local`.
 Set the `DB_*` variables before `make test` and make sure the test user may create
 that database. Only the health check stubs the DB.
 
-Production-settings check (needs a secret key):
+Production-settings deploy check (run by `make gate` and CI via `scripts/check_deploy.py`):
 
 ```bash
-DJANGO_ENV=production DJANGO_SECRET_KEY=x ALLOWED_HOSTS=nairobidevops.org FORCE_SCRIPT_NAME=/job .venv/bin/python manage.py check --deploy
+.venv/bin/python scripts/check_deploy.py
 ```
 
-Three warnings are expected and deliberate until they are staged in: `W005` (HSTS subdomains), `W021` (HSTS preload), `W008` (SSL redirect, off until we confirm what Passenger forwards). A placeholder secret key also raises `W009`; use a real key to see the true warning set. Anything else is a defect.
+It runs Django's deploy checks with production settings and fails on anything outside the allowlist. Three warnings are expected and deliberate until they are staged in: `W005` (HSTS subdomains), `W021` (HSTS preload), `W008` (SSL redirect, off until we confirm what Passenger forwards). When `DJANGO_SECRET_KEY` is absent or blank in the environment and env file, the script generates a short runtime fallback key, so `W009` is expected only in that case; set a real key to see the true production warning set. A weak configured key fails the check. Anything else is a defect.
 
 ## Changing dependencies
 
@@ -129,7 +133,7 @@ MySQL 8 authentication.
 - Job-slug route goes last in `config/urls.py`. Reserved words: `api`, `out`, `health`, `static`, `sitemap.xml`.
 - Do not set `SECURE_PROXY_SSL_HEADER` until what Passenger forwards is confirmed on the host.
 
-## Next steps (Task Plan v3.1)
+## Next steps (docs/task-plan.md)
 
 L4 models and migrations (plus `email_outbox`, `rate_limit_hit`, and the CI check rejecting column drops or renames), then L4a common utilities (`ratelimit`, `safe_fetch`), L5 classifier.
 

@@ -84,6 +84,8 @@ npm-debug.log*
 
 # ===== AI Workspace — local-only (provisioned per developer, not committed) =====
 .ai/
+# Local absolute symlink back to docs/, machine-specific
+docs/files/docs
 
 # Graphify — shared config is committed; generated graph output is local-only
 graphify-out/
