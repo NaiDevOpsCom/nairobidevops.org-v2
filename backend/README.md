@@ -11,7 +11,7 @@ yet (L4a and L7 onwards). Source of truth: System Design v2.1, Task Plan v3.1.
 | `config/bootstrap.py` | The one shared bootstrap: loads the env file, installs the PyMySQL shim. Used by `manage.py`, WSGI, pytest and mypy |
 | `config/settings/` | `base`, `local`, `production` (used for staging and production). Selected by `DJANGO_ENV` |
 | `config/urls.py` | Secret-path admin first, catalog routes, slug catch-all reserved for last |
-| `apps/common/` | `MonitoredCommand` (heartbeat, `GET_LOCK`, JSON log line), `heartbeat.ping`, `check_setup` smoke command |
+| `apps/common/` | `MonitoredCommand` (heartbeat, `GET_LOCK`, JSON log line, `CommandRun` history), `heartbeat.ping`, `runlog`, `check_setup` smoke command |
 | `apps/catalog/` | `/health` (keeps the `python` key; 503 if the DB is down) |
 | `apps/{sources,ingest,notify,stats,submissions}/` | Empty app shells, filled from L4 on |
 | `deploy/passenger_wsgi.py.example` | Template for the server app root (Phase D, do not deploy yet) |
@@ -192,3 +192,29 @@ classified by their keywords (only director, VP and chief titles are blocked).
 `junior`, `senior`, `lead`, or `unspecified` (never `mid`). L09 ingestion must populate it for real
 jobs. The temporary stub API also derives it with `classify_experience` so local filtering
 (`?experience=...`) matches the production shape.
+
+## Command run history (DASH04)
+
+Every `MonitoredCommand` run leaves one `CommandRun` row: command, run id (the same
+id as the JSON log line), start and end, outcome, duration, the numbers the command
+returned, and the error text if it failed. The dashboard reads it for "last run,
+outcome, age":
+
+```python
+from apps.common import runlog
+
+runlog.last_run("send_outbox")   # one query on the (command, started_at) index
+```
+
+- **Outcomes:** `running` while in flight, then `success`, `failed` or `skipped_locked`.
+- **Best-effort.** The writes live in `apps/common/runlog.py` and catch every error.
+  A missing table (code deployed before `migrate`), a lost connection or a full disk
+  logs a warning and the command carries on with the same exit code. The JSON log
+  line is unchanged.
+- **Runs that died.** A row still `running` after `stale_after` (2 hours unless the
+  command sets its own) is marked `failed` the next time that command starts, and by
+  `runlog.purge_old()`.
+- **Retention.** `runlog.purge_old()` deletes rows older than 90 days in batches of
+  500. The nightly `purge_old` command will call it.
+- **Not a monitor.** A cron that never starts writes nothing. The dead-man checks
+  (`HC_URL_*`) are still what detects that.
