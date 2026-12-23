@@ -37,7 +37,20 @@ EXPECTED = {
 SUMMARY = re.compile(r"^System check identified (no|\d+) issues? \(", re.MULTILINE)
 # Django prints one finding per line as "<object>: (<id>) <message>" or, for a check
 # with no id, "<object>: <message>". Hints follow on tab-indented lines.
-FINDING = re.compile(r"^(?!System check identified)\S[^\n]*?: \S.*$", re.MULTILINE)
+FINDING = re.compile(r": \S")
+SUMMARY_PREFIX = "System check identified"
+
+
+def _finding_lines(output: str) -> list[str]:
+    """Lines that report a finding: not indented, not the summary, "<object>: <text>"."""
+    return [
+        line
+        for line in output.splitlines()
+        if line
+        and not line[0].isspace()
+        and not line.startswith(SUMMARY_PREFIX)
+        and FINDING.search(line)
+    ]
 
 
 def _is_expected(line: str) -> bool:
@@ -50,7 +63,7 @@ def unexpected_findings(output: str) -> list[str]:
     if summary is None:
         return ["no 'System check identified ...' summary line in the output"]
     total = 0 if summary[1] == "no" else int(summary[1])
-    findings = FINDING.findall(output)
+    findings = _finding_lines(output)
     unexpected = [line for line in findings if not _is_expected(line)]
     accepted = len(findings) - len(unexpected)
     if not unexpected and accepted != total:
