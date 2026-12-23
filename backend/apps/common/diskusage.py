@@ -29,8 +29,10 @@ INODE_WARNING = f"inodes_above_{WARN_PERCENT}_percent"
 
 @dataclass(frozen=True)
 class DiskUsage:
-    """Percent used, as ``df`` reports it. ``inode_percent`` is None where the
-    filesystem does not count inodes."""
+    """Percent used, as ``df`` reports it.
+
+    ``inode_percent`` is None where the filesystem does not count inodes.
+    """
 
     disk_percent: float
     inode_percent: float | None
@@ -49,8 +51,11 @@ def disk_usage(path: Path | None = None) -> DiskUsage:
 
 
 def disk_warnings(path: Path | None = None, *, threshold: float = WARN_PERCENT) -> list[str]:
-    """Return the warning codes that apply now. Read by the freshness endpoint and by
-    ``rollup_stats``. Never raises: a failed measurement is logged and reports nothing."""
+    """Return the warning codes that apply now.
+
+    Read by the freshness endpoint and by ``rollup_stats``. Never raises: a failed
+    measurement is logged and reports nothing.
+    """
     try:
         usage = disk_usage(path)
     except OSError:

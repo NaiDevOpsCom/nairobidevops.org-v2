@@ -27,7 +27,7 @@ OUTBOX_DEAD = "outbox_dead"
 
 
 def _hours(later: datetime, earlier: datetime) -> float:
-    return round((later - earlier).total_seconds() / 3600, 1)
+    return (later - earlier).total_seconds() / 3600
 
 
 def source_freshness(now: datetime) -> list[dict[str, Any]]:
@@ -56,8 +56,10 @@ def source_freshness(now: datetime) -> list[dict[str, Any]]:
         report.append(
             {
                 "source": row["slug"],
-                "hours_since_complete_run": None if last is None else age,
+                "hours_since_complete_run": None if last is None else round(age, 1),
                 "limit_hours": row["freshness_limit_hours"],
+                # Judged on the exact age: rounding first would call a source that
+                # is a few minutes past its limit fresh.
                 "fresh": age <= row["freshness_limit_hours"],
             }
         )
@@ -74,7 +76,8 @@ def outbox_backlog(now: datetime) -> dict[str, Any]:
         oldest_pending=Min("created_at", filter=Q(status=status.PENDING)),
     )
     oldest = totals.pop("oldest_pending")
-    return {**totals, "oldest_pending_hours": None if oldest is None else _hours(now, oldest)}
+    oldest_hours = None if oldest is None else round(_hours(now, oldest), 1)
+    return {**totals, "oldest_pending_hours": oldest_hours}
 
 
 def freshness_report(now: datetime) -> tuple[dict[str, Any], bool]:

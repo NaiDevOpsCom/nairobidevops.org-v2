@@ -183,7 +183,9 @@ def test_the_limit_itself_is_still_fresh() -> None:
         finished_at=now - timedelta(hours=7),
     )
     assert freshness.source_freshness(now)[0]["fresh"] is True
-    assert freshness.source_freshness(now + timedelta(minutes=4))[0]["fresh"] is False
+    # One minute over still rounds to 7.0 hours, but it is past the limit.
+    late = freshness.source_freshness(now + timedelta(minutes=1))[0]
+    assert (late["hours_since_complete_run"], late["fresh"]) == (7.0, False)
 
 
 def test_disabled_and_employer_sources_are_left_out() -> None:
