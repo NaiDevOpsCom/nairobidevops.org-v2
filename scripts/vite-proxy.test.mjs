@@ -15,6 +15,7 @@ const UPSTREAM_LOGIN_URL = `/${ADMIN_PATH}/login/?next=${ADMIN_URL}`;
 const CSS_PATH = "/job/static/admin/css/base.css";
 
 const upstreamRequests = [];
+const previousBackendTarget = process.env.VITE_BACKEND_TARGET;
 let upstream;
 let vite;
 let baseUrl;
@@ -57,8 +58,11 @@ before(async () => {
   upstream = http.createServer(handleUpstream);
   await new Promise((resolveListen, rejectListen) => {
     upstream.once("error", rejectListen);
-    upstream.listen(8000, "127.0.0.1", resolveListen);
+    upstream.listen(0, "127.0.0.1", resolveListen);
   });
+  const upstreamAddress = upstream.address();
+  assert.ok(upstreamAddress && typeof upstreamAddress === "object");
+  process.env.VITE_BACKEND_TARGET = `http://127.0.0.1:${upstreamAddress.port}`;
 
   // Load the real frontend/vite.config.ts, including its proxy key and rewrite.
   vite = await createViteServer({
@@ -81,6 +85,11 @@ after(async () => {
       upstream.close(resolveClose);
       upstream.closeAllConnections();
     });
+  }
+  if (previousBackendTarget === undefined) {
+    delete process.env.VITE_BACKEND_TARGET;
+  } else {
+    process.env.VITE_BACKEND_TARGET = previousBackendTarget;
   }
 });
 

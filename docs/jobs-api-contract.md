@@ -9,7 +9,7 @@ This file owns request and response shapes; the PRD owns product behaviour. Djan
 of this API: no endpoint here reads or changes admin state, and the admin path is never written in
 this file, the frontend or an API response.
 
-### How the client builds the URL
+## How the client builds the URL
 
 `frontend/client/src/lib/jobsApi.ts` owns this in one place:
 

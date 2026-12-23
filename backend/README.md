@@ -115,7 +115,7 @@ Production-settings deploy check (run by `make gate` and CI via `scripts/check_d
 .venv/bin/python scripts/check_deploy.py
 ```
 
-It runs Django's deploy checks with production settings and fails on anything outside the allowlist. Three warnings are expected and deliberate until they are staged in: `W005` (HSTS subdomains), `W021` (HSTS preload), `W008` (SSL redirect, off until we confirm what Passenger forwards). The script uses a placeholder secret key, so `W009` is also expected; set `DJANGO_SECRET_KEY` to a real key to see the true production warning set. Anything else is a defect.
+It runs Django's deploy checks with production settings and fails on anything outside the allowlist. Three warnings are expected and deliberate until they are staged in: `W005` (HSTS subdomains), `W021` (HSTS preload), `W008` (SSL redirect, off until we confirm what Passenger forwards). When `DJANGO_SECRET_KEY` is absent or blank in the environment and env file, the script generates a short runtime fallback key, so `W009` is expected only in that case; set a real key to see the true production warning set. A weak configured key fails the check. Anything else is a defect.
 
 ## Changing dependencies
 

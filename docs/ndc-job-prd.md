@@ -450,7 +450,7 @@ Out-of-range values are clamped, not errors; malformed values return 400. Unknow
 }
 ```
 
-Notes: field names follow `docs/jobs-api-contract.md` v0.3. `source` is a plain string (not an object), never a slug; "last synced" is derived at render time from `stats.last_synced_at`; `source_status[].status` is `ok`, `degraded` or `down` and drives the per-source banner. Salary period values must be reconciled with the frontend (`annual` shows "yr", anything else "mo").
+Notes: field names follow `docs/jobs-api-contract.md` v0.3. `source` is a plain string (not an object), never a slug; "last synced" is derived at render time from `stats.last_synced_at`; `source_status[].status` is `ok`, `degraded` or `down` and drives the per-source banner. Salary period values must be reconciled with the frontend: `annual` shows "yr", `monthly` shows "mo", and a null `salary_period` renders no period suffix.
 
 ---
 

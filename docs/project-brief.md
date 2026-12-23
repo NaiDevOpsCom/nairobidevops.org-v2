@@ -5,6 +5,7 @@ Nairobi DevOps Community · 22 December 2026 (admin access hardening)
 **Context:** the PRD, System Design and Task Plan are the source of truth. This brief is the short instruction set for coding work. If it conflicts with those documents, the documents win; fix the brief. The legacy PHP backend is being retired: do not write new PHP. There are no user accounts or auth for visitors. Jobs are collected from external sources, stored in our own DB, and displayed. Every job has its own page and an Apply button that goes to the ORIGINAL application URL through a tracked, validated redirect.
 
 ## Tech Stack
+
 - Frontend: React + TypeScript + Tailwind (existing). ESLint + Prettier.
 - Backend: Python 3.12 + Django 5.2 LTS (pinned `>=5.2,<5.3`), PyMySQL, httpx, lxml, Pydantic.
 - Database: MySQL 8.0.44 on cPanel, utf8mb4.
@@ -15,6 +16,7 @@ Nairobi DevOps Community · 22 December 2026 (admin access hardening)
 - Testing/quality: pytest, ruff (lint + format), mypy; zero SonarQube warnings or code smells before any phase is marked done.
 
 ## Verified environment facts (do not re-litigate; re-verify if the host changes)
+
 - Interpreters live under `/opt/alt/pythonXYZ/`, not on PATH. Python and venvs come from cPanel Setup Python App; venv root is `/home/nairobid/virtualenv/<app>/3.12/`.
 - Django 6.x requires MySQL 8.4+. The host runs 8.0.44, so stay on Django 5.2 LTS until the host DB is upgraded. Never run an unpinned `pip install django`.
 - Django uses PyMySQL through a shim (`pymysql.install_as_MySQLdb()` plus the `pymysql.version_info` override) in ONE shared module imported by `manage.py`, the Passenger entry point, and every cron script.
@@ -26,6 +28,7 @@ Nairobi DevOps Community · 22 December 2026 (admin access hardening)
 - Passenger is **proven** on staging and production. Mount folders `~/jobsboard-mounts/<env>/` must be mode 755. The registry URI is only a label while the mount `.htaccess` serves `/job`. Django sees paths without `/job` (`SCRIPT_NAME=/job`).
 
 ## Architecture
+
 - Collectors fetch and emit RAW records only. A shared pipeline then runs: validate (Pydantic) -> normalize -> classify -> eligibility -> dedupe -> store -> anomaly check -> expiry. Adding a source never touches pipeline code.
 - Source config: one YAML file per source (slug, kind, runner `cpanel`|`actions`, schedule, `daily_fetch_limit`, `freshness_limit_hours`, urls, response key, robots policy, attribution, field mapping). Generic kinds: `api_json`, `rss`, `greenhouse`, `lever`, `ashby`, `jsonld`, `html_selectors`, `playwright`. Custom adapter class only when a source's structure is unusual.
 - cPanel cron runs HTTP adapters. GitHub Actions runs Playwright adapters and publishes `bundle.jsonl` + `manifest.json` (schema_version, run_id, key_id, per-source status/counts, SHA-256, HMAC signature). A cPanel cron job PULLS the bundle, verifies HMAC with `hmac.compare_digest` and checksum, rejects an already-imported run_id and any bundle older than 48 hours, validates every record, then feeds the same pipeline. No public write endpoint for scrapers.
@@ -34,12 +37,14 @@ Nairobi DevOps Community · 22 December 2026 (admin access hardening)
 - Management commands, each called by cron and each extending `MonitoredCommand`: `sync_source <slug>`, `import_bundle`, `expire_jobs`, `check_links`, `send_outbox`, `notify_digest`, `notify_weekly`, `rollup_stats`, `purge_old`.
 
 ## Code Quality
+
 - Clean, readable, maintainable code. Type hints everywhere, mypy clean. Pydantic models for (a) the normalized internal job and (b) each source's RAW response shape.
 - Separate concerns: collectors (HTTP/parse only), pipeline (normalize/classify/dedupe), models/queries (DB), views/API (HTTP). Never mix HTTP calls, parsing, and ORM queries in one function.
 - Inject the HTTP client so collectors are testable without the network.
-- All code passes ruff, mypy, ESLint, Prettier. pytest tests are required for normalizers, classifier, dedupe, expiry logic, anomaly breaker, fetch budget, outbox backoff, rate limiting, `safe_fetch`, API client error handling, and queries. Frontend: `tsc --noEmit` clean. `manage.py check --deploy` with production settings shows only the documented deliberate warnings and fails on any other warning.
+- All code passes ruff, mypy, ESLint, Prettier. pytest tests are required for normalizers, classifier, dedupe, expiry logic, anomaly breaker, fetch budget, outbox backoff, rate limiting, `safe_fetch`, API client error handling, and queries. Frontend: `tsc --noEmit` clean. The production-settings deploy check (`backend/scripts/check_deploy.py`) allows only the documented deliberate warnings and fails on any unexpected warning.
 
 ## Third-Party Sources
+
 - Each source gets its own adapter mapping its response into ONE internal schema. Fetch via scheduled cron, never per page load; serve from our DB.
 - Isolate sources: one source down, timing out, or rate-limiting must never affect others.
 - Respect rate limits. Remotive allows 4 fetches a day: schedule 3 runs (`0 2,10,18 * * *`) and keep 1 fetch in reserve for a retry or a manual run. Count requests in `sync_run.http_requests` and call `budget.consume()` before every request. Retry with exponential backoff, capped attempts. Never trust a `limit` parameter; count what was received.
@@ -48,11 +53,13 @@ Nairobi DevOps Community · 22 December 2026 (admin access hardening)
 - Show attribution ("via Source") and link back where the source's terms require it.
 
 ## Deduplication
+
 1. Same source: UNIQUE (source, external_id). A repeat sighting only updates `last_seen_at`.
 2. Cross-source: `dedup_key = sha256(normalized title | normalized company | country-or-remote)`; a match within 14 days attaches the new posting to the existing job. First-inserted job keeps the page.
 3. Ambiguous matches go to `pending_review`. Never auto-merge them.
 
 ## Database
+
 - Django-owned schema. Tables: `source` (health, limits), `company`, `job` (canonical, unique `slug`, `dedup_key`, status), `posting` (one per source listing: external_id, source_url, apply_url, apply_url_status, payload_hash, first/last_seen_at, missing_runs), `sync_run` (status, complete, http_requests, fetched, accepted, rejected, would_expire, anomaly, accepted_by), `daily_stat`, `monthly_rollup`, `notification`, `submission`, `email_outbox`, `rate_limit_hit`.
 - Job status: `pending_review`, `active`, `expired`, `archived`, `rejected`.
 - Indexes on (status, posted_at), (status, track, posted_at), (status, role_type, posted_at), `dedup_key`; MySQL FULLTEXT on title/company/description via a raw-SQL migration. Paginate every listing query; never load the full table.
@@ -64,6 +71,7 @@ Nairobi DevOps Community · 22 December 2026 (admin access hardening)
 - Nightly `mysqldump` kept 7 days locally; encrypted copy to R2 (see Operations).
 
 ## Security
+
 - All external data is untrusted. Descriptions are stored as PLAIN TEXT; any HTML goes through an allowlist sanitizer. Escape on render.
 - URLs must be `http`/`https`; reject others at ingest and again at render. `/job/out/<id>` takes an id, never a URL, redirects only, and never fetches the target.
 - Any code that fetches a URL we did not choose uses `apps/common/netsafe.safe_fetch`: ports 80/443 only, resolve once and reject if any address is non-global, connect to the pinned IP with the original Host/SNI, follow at most 3 redirects revalidating each hop, timeouts and size cap.
@@ -75,15 +83,18 @@ Nairobi DevOps Community · 22 December 2026 (admin access hardening)
 - Supply chain: hash-pinned wheels-only requirements, `pip-audit`, restricted deploy key, GitHub environment protection on production.
 
 ## Role Classification
+
 All sources call ONE function, `classify_role(title)` in `apps/ingest/classify.py`. It checks the non-tech block list FIRST (civil/electrical/mechanical engineers, sales/account/director titles, recruiters, finance/Oracle/SAP, designers, WordPress/Shopify/React Native, AI research) before any positive match. The default for unmatched titles is `Uncategorised`, never a DevOps-adjacent type. Use word-boundary regexes, not bare substrings (the legacy PHP `'eit '` entry was a bug). If a source surfaces a misclassified title, the fix is always to add the term to the block list in `classify.py` plus a regression test, never to filter at the adapter level. `role_type` is classifier-defined string data (not a fixed enum): the frontend `RoleType` type is `string` and its filter options come from `facets.role_type`, never a hardcoded union. `Uncategorised` is an internal state for the weekly admin promotion list and is never returned in the public listing, facets or filter values. Tracks: Core, Security, Software, Data & AI, Product, QA.
 
 ## Frontend
+
 - Keep the `/jobs` listing and design; rewrite `useJobs.ts` per Task Plan L15 (page owned by the caller, `refetch`, new URL and shape). `VITE_API_URL` becomes `/job/api`.
 - Never request more rows than the API cap (default 20, max 50). Use `stats`, `facets` and `source_status` instead of fetching 1,000 rows to count.
 - Loading, empty, and error states for all fetches. On 5xx or network failure show the last good response for the same query (`sessionStorage`, 10 minutes) with a "showing saved results" banner; Retry must genuinely refetch. Per-source "temporarily unavailable" banner driven by source health.
 - Responsive, accessible markup; respect reduced motion. Document the frontend build steps before upload.
 
 ## Operations
+
 - Heartbeat: every cron command pings its own dead-man check (start, success, fail) via `HC_URL_<COMMAND>` from the env file. A missing ping alerts.
 - Off-host monitors: uptime on `/jobs` and `/job/health`; freshness on `/job/health/freshness` (503 when a source is past its limit or an outbox row is dead); TLS expiry on the origin (alerts at 21 and 7 days); storage and backup canary through GitHub Actions with a read-only R2 token.
 - Cache: shared file cache with version bump after each sync, `Cache-Control` per content type, `stale-if-error`. `/job/out/*`, `/job/health*`, `/job/api/submit*` and admin are `no-store`. `notify_digest` pre-warms the pages it links.
@@ -92,12 +103,14 @@ All sources call ONE function, `classify_role(title)` in `apps/ingest/classify.p
 - Certificate: the wildcard certificate's recorded expiry was 19 Dec 2026 and renewal under Cloudflare DNS is untested; confirm the current state. Fallback is a non-wildcard HTTP-validated certificate for named hosts (decision D4).
 
 ## Deployment
+
 - Staging branch `pre-staging`, production branch `main`. Deploy over SSH with the restricted deploy key: upload to `releases/<env>/<timestamp>`, `pip install --require-hashes --only-binary=:all:`, dump, `migrate`, `collectstatic`, atomic `current` switch (keep 5), restart, health check five times over 60 seconds requiring the `python` key and `db: ok`. On failure the workflow relinks the previous release automatically, restarts, alerts and fails. Migrations are never reversed automatically.
 - Backend and frontend workflows share concurrency group names. No frontend deploys on a DNS-change day.
 - Never commit or deploy secrets. `.env.example` templates only.
 - Run `pip check`, `pip-audit`, `manage.py check --deploy` and the full test suite before every deploy.
 
 ## Current status and open items
+
 - Proven: Python 3.12 venv, Django 5.2.19 + PyMySQL against MySQL 8.0.44, cron with absolute interpreter paths, outbound HTTPS to Remotive, Passenger serving Django on staging and production, strict SQL mode on staging, R2 backup chain and scheduled run, Cloudflare nameserver delegation, SES DKIM CNAMEs.
 - The Django backend is built locally first; the skeleton on the server is a proof and will be replaced by the first real release.
 - Still to prove: certificate renewal under Cloudflare DNS, cPanel Resource Usage under load, idle spin-down delay, forced commands for the deploy key, SES production access.
