@@ -1,5 +1,4 @@
-"""
-Run ``manage.py check --deploy`` against production settings and judge the result.
+"""Run ``manage.py check --deploy`` against production settings and judge the result.
 
 Django exits 0 on warnings, so a new security warning would pass unnoticed. This
 wrapper fails on any finding that is not in ``EXPECTED``: the warnings we stage in
