@@ -232,8 +232,8 @@ def test_different_queries_get_different_keys(left: str, right: str) -> None:
 
 
 def test_q_is_cut_the_way_the_api_cuts_it() -> None:
-    """The API trims, cuts to 100 characters, then lower-cases. A query whose 100th
-    character is a space keeps it, so it must not share a key with the 99-character one."""
+    # The API trims, cuts to 100 characters, then lower-cases. A query whose 100th
+    # character is a space keeps it, so it must not share a key with the 99-character one.
     ninety_nine = "a" * 99
     assert cachekeys.normalise_query({"q": ninety_nine + " tail"}) != cachekeys.normalise_query(
         {"q": ninety_nine}

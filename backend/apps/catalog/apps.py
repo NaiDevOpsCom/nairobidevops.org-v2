@@ -1,3 +1,5 @@
+from importlib import import_module
+
 from django.apps import AppConfig
 
 
@@ -5,4 +7,4 @@ class CatalogConfig(AppConfig):
     name = "apps.catalog"
 
     def ready(self) -> None:
-        from . import signals  # noqa: F401 - connects the cache invalidation
+        import_module("apps.catalog.signals")  # connects the cache invalidation
