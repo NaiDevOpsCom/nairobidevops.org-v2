@@ -21,8 +21,15 @@ Rules for collectors:
   ``record_skip(run)``: the run is stored as ``skipped_budget`` and is not complete,
   so expiry by absence never acts on it.
 
-A request is counted on the UTC day its run started. Runs last seconds, so this only
-matters for a run that is in flight at midnight UTC; do not schedule one then.
+A request is counted on its run, and a run belongs to the UTC day it started on, so
+a run may only fetch on that day. ``consume`` refuses a run that is still going at
+midnight UTC (``RunOutsideBudgetDayError``): counting its later requests on the old
+day would hide them from the new day's total. The collector ends such a run as
+partial and the next scheduled run starts a fresh count. Runs last seconds; do not
+schedule one across midnight.
+
+``consume`` commits on its own and must be called outside any transaction. Inside
+one, a later rollback would erase the count of a request that was really sent.
 
 System Design v2.1 section 5 (Fetch budget), Task Plan v3.1 L7.
 """
@@ -30,10 +37,10 @@ System Design v2.1 section 5 (Fetch budget), Task Plan v3.1 L7.
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime, time, timedelta
 
 from django.db import transaction
-from django.db.models import F, Sum
+from django.db.models import F, Q, Sum
 from django.utils import timezone
 
 from apps.catalog.models import Source, SyncRun
@@ -51,6 +58,7 @@ class BudgetExhaustedError(Exception):
     """The source's allowance for this kind of request is spent for the UTC day."""
 
     def __init__(self, source: Source, *, used: int, allowance: int, reserved: bool) -> None:
+        """Keep the source slug, the count and the allowance for the caller's log line."""
         self.source_slug = source.slug
         self.used = used
         self.allowance = allowance
@@ -58,6 +66,19 @@ class BudgetExhaustedError(Exception):
         kind = "retry or manual" if reserved else "scheduled"
         super().__init__(
             f"{source.slug}: {used} of {allowance} {kind} fetches already used today (UTC)"
+        )
+
+
+class RunOutsideBudgetDayError(Exception):
+    """The run did not start on the current UTC day, so it may not fetch now."""
+
+    def __init__(self, run: SyncRun, now: datetime) -> None:
+        """Keep the run id and both days for the caller's log line."""
+        self.run_id = run.run_id
+        self.run_day = run.started_at.astimezone(UTC).date()
+        self.today = now.astimezone(UTC).date()
+        super().__init__(
+            f"run {run.run_id} started on {self.run_day} (UTC) and cannot fetch on {self.today}"
         )
 
 
@@ -80,9 +101,10 @@ def allowance(source: Source, *, reserved: bool = False) -> int:
 
 def used_today(source: Source, now: datetime | None = None) -> int:
     """Requests already counted against ``source`` since 00:00 UTC, across all runs."""
-    total = SyncRun.objects.filter(source=source, started_at__gte=start_of_utc_day(now)).aggregate(
-        total=Sum("http_requests")
-    )["total"]
+    start = start_of_utc_day(now)
+    total = SyncRun.objects.filter(
+        source=source, started_at__gte=start, started_at__lt=start + timedelta(days=1)
+    ).aggregate(total=Sum("http_requests"))["total"]
     return int(total or 0)
 
 
@@ -98,15 +120,21 @@ def consume(run: SyncRun, *, reserved: bool = False, now: datetime | None = None
     run and for every request of a manual run; only those may use the last fetch of
     the day. Returns what is left for this kind of request afterwards.
 
-    Raises ``BudgetExhaustedError`` and counts nothing when the allowance is spent.
+    Raises ``BudgetExhaustedError`` and counts nothing when the allowance is spent,
+    and ``RunOutsideBudgetDayError`` when the run did not start on the current UTC day.
 
     The check and the count happen under a lock on the source row, so a manual run
-    started while a scheduled run is in flight cannot both take the last fetch.
+    started while a scheduled run is in flight cannot both take the last fetch. The
+    count is committed before this returns; calling it inside another transaction
+    raises ``RuntimeError``, because a rollback there would undo it.
     """
-    with transaction.atomic():
+    moment = now or timezone.now()
+    if start_of_utc_day(run.started_at) != start_of_utc_day(moment):
+        raise RunOutsideBudgetDayError(run, moment)
+    with transaction.atomic(durable=True):
         source = Source.objects.select_for_update().get(pk=run.source_id)
         limit = allowance(source, reserved=reserved)
-        used = used_today(source, now)
+        used = used_today(source, moment)
         if used >= limit:
             raise BudgetExhaustedError(source, used=used, allowance=limit, reserved=reserved)
         SyncRun.objects.filter(pk=run.pk).update(http_requests=F("http_requests") + 1)
@@ -116,13 +144,17 @@ def consume(run: SyncRun, *, reserved: bool = False, now: datetime | None = None
 
 def consecutive_skips(source: Source) -> int:
     """How many of the source's most recent runs, counting back, were budget skips."""
-    recent = SyncRun.objects.filter(source=source).order_by("-started_at", "-pk")
-    count = 0
-    for status in recent.values_list("status", flat=True)[: SKIPS_BEFORE_ALERT + 8]:
-        if status != SyncRun.Status.SKIPPED_BUDGET:
-            break
-        count += 1
-    return count
+    runs = SyncRun.objects.filter(source=source)
+    skipped = runs.filter(status=SyncRun.Status.SKIPPED_BUDGET)
+    last_other = (
+        runs.exclude(status=SyncRun.Status.SKIPPED_BUDGET).order_by("-started_at", "-pk").first()
+    )
+    if last_other is None:
+        return skipped.count()
+    return skipped.filter(
+        Q(started_at__gt=last_other.started_at)
+        | Q(started_at=last_other.started_at, pk__gt=last_other.pk)
+    ).count()
 
 
 def record_skip(run: SyncRun, *, now: datetime | None = None) -> bool:

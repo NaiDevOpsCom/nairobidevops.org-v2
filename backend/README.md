@@ -1,8 +1,8 @@
 # NDC Jobs Backend (Django)
 
 Task Plan v3.1 steps **L1 to L6**: settings, mount parity, models and migrations, the role
-classifier and the eligibility rules. Collectors, pipeline, the real API and pages are not here
-yet (L4a and L7 onwards). Source of truth: System Design v2.1, Task Plan v3.1.
+classifier and the eligibility rules, plus the fetch budget from L7. Collectors, pipeline, the
+real API and pages are not here yet (L4a and the rest of L7 onwards). Source of truth: System Design v2.1, Task Plan v3.1.
 
 ## What is in the scaffold
 
@@ -140,9 +140,10 @@ L4 models and migrations (plus `email_outbox`, `rate_limit_hit`, and the CI chec
 
 - **Rule:** scheduled requests may use `daily_fetch_limit - 1` a day. The last fetch is reserved for a retry inside a run or a manual run.
 - **Where it is stored:** nowhere of its own. What is spent is the sum of `SyncRun.http_requests` for the source since 00:00 UTC, so it survives restarts.
-- **Collectors:** call `budget.consume(run)` before every HTTP request, and `budget.consume(run, reserved=True)` for a retry or a manual run. Make the request only if it returns.
+- **Collectors:** call `budget.consume(run)` before every HTTP request, and `budget.consume(run, reserved=True)` for a retry or a manual run. Make the request only if it returns. Call it outside any transaction: it commits the count itself and raises `RuntimeError` inside one, because a rollback would erase a request that was really sent.
 - **When it is spent:** `consume` raises `BudgetExhaustedError`. If the run fetched nothing, call `budget.record_skip(run)`: the run is stored as `skipped_budget`, is not complete, and so can never expire a job. It returns `True`, and logs a warning, on the second skip in a row.
 - **No published limit:** 24 a day (the model default).
+- **Midnight UTC:** a run may only fetch on the UTC day it started. `consume` raises `RunOutsideBudgetDayError` for a run still going after midnight; end it as partial and let the next run start a fresh count.
 
 ## Models and migrations (L4)
 

@@ -7,11 +7,11 @@ from datetime import timezone as fixed_offset
 from typing import Any
 
 import pytest
-from django.db import close_old_connections, connection
+from django.db import close_old_connections, connection, transaction
 
 from apps.catalog.models import Source, SyncRun
 from apps.sources import budget
-from apps.sources.budget import BudgetExhaustedError
+from apps.sources.budget import BudgetExhaustedError, RunOutsideBudgetDayError
 
 pytestmark = pytest.mark.django_db
 
@@ -173,6 +173,42 @@ def test_yesterdays_requests_are_not_counted() -> None:
     assert budget.used_today(source, NOON) == 0
 
 
+def test_a_run_still_going_at_midnight_may_not_fetch_on_the_new_day() -> None:
+    source = make_source(limit=4)
+    late = datetime(2026, 12, 23, 23, 59, 50, tzinfo=UTC)
+    run = make_run(source, late)
+    budget.consume(run, now=late)
+    after_midnight = late + timedelta(seconds=20)
+    with pytest.raises(RunOutsideBudgetDayError) as refused:
+        budget.consume(run, now=after_midnight)
+    assert str(refused.value.run_day) == "2026-12-23"
+    assert str(refused.value.today) == "2026-12-24"
+    run.refresh_from_db()
+    assert run.http_requests == 1  # nothing was counted on the wrong day
+    # The new day's total is untouched, so a fresh run gets the full allowance.
+    assert budget.used_today(source, now=after_midnight) == 0
+    assert budget.remaining(source, now=after_midnight) == 3
+
+
+def test_a_run_dated_tomorrow_spends_nothing_today() -> None:
+    source = make_source(limit=4)
+    tomorrow = NOON + timedelta(days=1)
+    run = make_run(source, tomorrow, http_requests=3)  # clock skew, or created ahead
+    assert budget.used_today(source, now=NOON) == 0
+    assert budget.remaining(source, now=NOON) == 3
+    with pytest.raises(RunOutsideBudgetDayError):
+        budget.consume(run, now=NOON)
+
+
+def test_consume_refuses_to_run_inside_a_transaction_that_could_roll_back() -> None:
+    source = make_source(limit=4)
+    run = make_run(source)
+    with pytest.raises(RuntimeError, match="durable"), transaction.atomic():
+        budget.consume(run, now=NOON)
+    run.refresh_from_db()
+    assert run.http_requests == 0
+
+
 # --- persistence ---------------------------------------------------------------------
 
 
@@ -265,3 +301,23 @@ def test_skips_of_another_source_do_not_count() -> None:
     remotive, other = make_source("remotive"), make_source("other")
     budget.record_skip(make_run(other, NOON), now=NOON)
     assert budget.record_skip(make_run(remotive, NOON), now=NOON) is False
+
+
+def test_a_long_run_of_skips_is_counted_in_full() -> None:
+    source = make_source(limit=1)
+    make_run(source, NOON - timedelta(days=2), status=SyncRun.Status.SUCCESS)
+    for hour in range(15):
+        make_run(
+            source,
+            NOON - timedelta(days=1) + timedelta(hours=hour),
+            status=SyncRun.Status.SKIPPED_BUDGET,
+        )
+    assert budget.consecutive_skips(source) == 15
+
+
+def test_runs_that_share_a_start_time_are_ordered_by_id() -> None:
+    source = make_source(limit=1)
+    make_run(source, NOON, status=SyncRun.Status.SKIPPED_BUDGET)
+    make_run(source, NOON, status=SyncRun.Status.SUCCESS)
+    make_run(source, NOON, status=SyncRun.Status.SKIPPED_BUDGET)
+    assert budget.consecutive_skips(source) == 1
