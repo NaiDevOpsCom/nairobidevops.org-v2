@@ -1,7 +1,7 @@
 # Admin dashboard design v1.0
 
 Nairobi DevOps Community · December 2026
-Companions: PRD v4.1, System Design v2.1, Task Plan v3.1, `tools/github-issues` (issues `DASH00` to `DASH21`)
+Companions: `docs/ndc-job-prd.md`, `docs/system-design.md`, `docs/task-plan.md`, `tools/github-issues` (issues `DASH00` to `DASH21`)
 Status: design agreed through five rounds of questions. Nothing built yet.
 
 ---
