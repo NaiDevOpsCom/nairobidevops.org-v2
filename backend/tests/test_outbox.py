@@ -180,8 +180,9 @@ def test_oldest_due_rows_go_first_and_limit_is_respected() -> None:
 
 
 def test_limit_must_be_positive() -> None:
+    mailer = FakeMailer()
     with pytest.raises(ValueError, match="limit"):
-        outbox.deliver_due(FakeMailer(), now=NOON, limit=0)
+        outbox.deliver_due(mailer, now=NOON, limit=0)
 
 
 def test_failure_schedules_a_retry_with_backoff() -> None:
@@ -640,8 +641,9 @@ def test_the_dead_letter_error_carries_the_batch_counts(monkeypatch: pytest.Monk
     mailer = FakeMailer()
     mailer.reject = {RECIPIENT}
     use_mailer(monkeypatch, mailer)
+    command = send_outbox.Command()
     # A failed run logs no details, so the message is where the counts survive.
     with pytest.raises(
         send_outbox.DeadLettersError, match=r"1 .*dead \(sent=1 retried=0 skipped=0\)"
     ):
-        send_outbox.Command().run(limit=50)
+        command.run(limit=50)
