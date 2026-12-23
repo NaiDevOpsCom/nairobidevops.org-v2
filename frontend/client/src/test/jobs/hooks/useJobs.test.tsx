@@ -557,6 +557,28 @@ describe("useJobs: failures are never an empty result", () => {
     await harness.unmount();
   });
 
+  it("still has the saved response after the page is left and opened again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { requests } = controllableFetch();
+    const before = await mountUseJobs();
+    await before.advance(0);
+    requests[0].respond(envelopeFor("Saved before leaving"));
+    await before.advance(0);
+    await before.unmount();
+
+    // A fresh mount has no state of its own: only what was saved can come back.
+    const after = await mountUseJobs();
+    await after.advance(0);
+    expect(after.current.jobs).toEqual([]);
+    requests[1].respond({}, 503);
+    await after.advance(0);
+
+    expect(after.current.isStale).toBe(true);
+    expect(after.current.isError).toBe(false);
+    expect(after.current.jobs[0].title).toBe("Saved before leaving");
+    await after.unmount();
+  });
+
   it("never shows one query's saved results for a different query", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { requests } = controllableFetch();
@@ -682,6 +704,8 @@ describe("useJobs: 15-second timeout", () => {
 
     await harness.advance(60_000);
 
+    // The timer was cleared, not just ignored: the finished request is never aborted.
+    expect(requests[0].signal.aborted).toBe(false);
     expect(harness.current.isError).toBe(false);
     expect(harness.current.jobs[0].title).toBe("In time");
     expect(errorSpy).not.toHaveBeenCalled();
