@@ -131,6 +131,17 @@ SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
 SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
 
+# Email (System Design, email decision). Nothing sends inline: views write email_outbox
+# rows and `send_outbox` delivers them. Production uses Amazon SES SMTP.
+EMAIL_BACKEND = env_str("EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend")
+EMAIL_HOST = env_str("EMAIL_HOST", "localhost")
+EMAIL_PORT = int(env_str("EMAIL_PORT", "587"))
+EMAIL_HOST_USER = env_str("EMAIL_HOST_USER")
+EMAIL_HOST_PASSWORD = env_str("EMAIL_HOST_PASSWORD")
+EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", True)
+EMAIL_TIMEOUT = int(env_str("EMAIL_TIMEOUT", "10"))  # seconds; a row stays locked meanwhile
+DEFAULT_FROM_EMAIL = env_str("DEFAULT_FROM_EMAIL", "NDC Jobs <jobs@nairobidevops.org>")
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
