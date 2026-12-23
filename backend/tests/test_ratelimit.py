@@ -57,7 +57,7 @@ def test_key_differs_per_day_per_client_and_per_secret(settings: pytest.FixtureR
 
 
 def test_key_needs_the_master_secret(settings: pytest.FixtureRequest) -> None:
-    settings.RATELIMIT_MASTER_SECRET = ""  # type: ignore[attr-defined]
+    settings.RATELIMIT_MASTER_SECRET = str()  # type: ignore[attr-defined]  # unset
     with pytest.raises(ImproperlyConfigured):
         ratelimit.key_hash(CLIENT, date(2026, 12, 23))
 
@@ -228,9 +228,9 @@ def test_concurrent_hits_from_several_workers_never_lose_a_count(limit: int) -> 
 
 @pytest.mark.django_db(transaction=True)
 def test_each_caller_is_judged_on_its_own_count(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Deterministic version of the race: every worker pauses between its increment
-    and its read. If the read were not tied to the increment, all eight would read 8
-    and a limit of 7 would deny every one of them."""
+    # Deterministic version of the race: every worker pauses between its increment
+    # and its read. If the read were not tied to the increment, all eight would read
+    # 8 and a limit of 7 would deny every one of them.
     real_increment = upsert.increment
 
     def slow_increment(*args: Any, **kwargs: Any) -> None:
