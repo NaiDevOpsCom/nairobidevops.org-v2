@@ -1,0 +1,9 @@
+# Vulnerabilities pip-audit may ignore. Policy: docs/quality-gates.md.
+#
+# Only for a finding with no fixed release, after checking that the vulnerable code
+# path is not reachable here. One per line, the id first:
+#
+#   <id>  # <why it does not apply> | owner: <github login> | review by: <YYYY-MM-DD>
+#
+# Remove the line as soon as a fixed release exists. An entry past its review date
+# counts as a failing gate at the next phase sign-off.

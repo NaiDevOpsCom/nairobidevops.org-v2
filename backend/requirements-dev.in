@@ -7,3 +7,4 @@ django-stubs
 pip-audit
 pip-tools
 types-PyMySQL
+pytest-cov

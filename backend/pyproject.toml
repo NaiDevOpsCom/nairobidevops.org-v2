@@ -28,6 +28,14 @@ exclude = ["staticfiles/"]
 [tool.django-stubs]
 django_settings_module = "config.settings.local"
 
+[tool.coverage.run]
+source = ["apps", "config"]
+branch = true
+omit = ["apps/*/migrations/*"]  # generated
+
+[tool.coverage.report]
+exclude_also = ["if TYPE_CHECKING:"]
+
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "config.settings.local"
 pythonpath = ["."]
