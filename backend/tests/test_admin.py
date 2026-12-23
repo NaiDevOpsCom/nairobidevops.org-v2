@@ -295,7 +295,8 @@ def test_the_list_shows_the_rule_that_fired_and_the_reminder(client: Client, own
         assert f'class="field-classifier_rule">{rule}<' in html, title
     assert classify_role("Civil Engineer").rule.startswith("block:")
     assert PROMOTE_REMINDER in messages_of(response)
-    assert "classify.py" in PROMOTE_REMINDER and "golden_titles.py" in PROMOTE_REMINDER
+    assert "classify.py" in PROMOTE_REMINDER
+    assert "golden_titles.py" in PROMOTE_REMINDER
 
 
 def test_the_list_defaults_to_this_week(client: Client, owner: User) -> None:
@@ -353,8 +354,9 @@ def test_a_made_up_role_cannot_be_chosen(client: Client, owner: User) -> None:
 
 def test_a_job_with_a_role_cannot_be_promoted_again() -> None:
     job = make_job()
+    any_role = next(iter(moderation.ROLE_TRACKS))
     with pytest.raises(ModerationError, match="already"):
-        moderation.promote(job.pk, next(iter(moderation.ROLE_TRACKS)))
+        moderation.promote(job.pk, any_role)
 
 
 def test_every_role_maps_to_a_real_track() -> None:
@@ -410,7 +412,8 @@ def test_featured_needs_a_sensible_end_date(
     assert response.status_code == 200
     assert error in str(response.context["adminform"].form.errors)
     job.refresh_from_db()
-    assert job.is_featured is False and job.featured_until is None
+    assert job.is_featured is False
+    assert job.featured_until is None
 
 
 def test_badge_actions(client: Client, owner: User) -> None:
@@ -777,7 +780,8 @@ def test_queue_history_is_kept_on_the_job_and_stays_reachable(client: Client, ow
     history = client.get(url("catalog_job_history", promoted.pk))
     assert history.status_code == 200
     message = entries.get(object_id=str(promoted.pk)).get_change_message()
-    assert message and message in history.content.decode()
+    assert message
+    assert message in history.content.decode()
 
 
 @pytest.mark.parametrize("queue", ["catalog_pendingjob", "catalog_uncategorisedjob"])
