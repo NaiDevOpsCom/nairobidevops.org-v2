@@ -37,7 +37,8 @@ def test_cache_is_the_file_backend_in_a_private_directory(isolated_cache: Path) 
     cache.set("probe", 1)
     assert stat.S_IMODE(isolated_cache.stat().st_mode) == 0o700
     files = list(isolated_cache.glob("*.djcache"))
-    assert files and all(stat.S_IMODE(f.stat().st_mode) == 0o600 for f in files)
+    assert files
+    assert all(stat.S_IMODE(f.stat().st_mode) == 0o600 for f in files)
 
 
 def test_default_directory_is_outside_the_release_on_the_server() -> None:
@@ -318,9 +319,14 @@ def test_many_saves_in_one_transaction_bump_once(
 @pytest.mark.django_db(transaction=True)
 def test_a_rolled_back_transaction_does_not_block_later_bumps() -> None:
     start = cachekeys.current_version()
-    with pytest.raises(RuntimeError), transaction.atomic():
-        make_job()
-        raise RuntimeError("roll back")
+
+    def save_then_fail() -> None:
+        with transaction.atomic():
+            make_job()
+            raise RuntimeError("roll back")
+
+    with pytest.raises(RuntimeError):
+        save_then_fail()
     assert cachekeys.current_version() == start  # nothing changed, nothing bumped
     make_job()
     assert cachekeys.current_version() != start
