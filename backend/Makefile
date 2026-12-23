@@ -1,7 +1,9 @@
 PY ?= .venv/bin/python
 PIP ?= .venv/bin/pip
+# One --ignore-vuln per id in pip-audit-ignore.txt; comments and blank lines skipped.
+AUDIT_IGNORES := $(addprefix --ignore-vuln ,$(shell grep -Eo '^[A-Za-z0-9-]+' pip-audit-ignore.txt))
 
-.PHONY: venv install run migrate check-setup test test-tools lint typecheck \
+.PHONY: venv install run migrate check-setup test coverage test-tools lint typecheck \
 	check check-migrations check-deps check-deploy gate compile
 
 venv:
@@ -41,9 +43,15 @@ check-migrations:
 test:
 	.venv/bin/pytest -q
 
+# The same run as `test`, also writing coverage.xml for Sonar. CI uses this one.
+coverage:
+	.venv/bin/pytest -q --cov --cov-report=term --cov-report=xml:coverage.xml
+
+# pip-audit fails on every known vulnerability except the ids listed in
+# pip-audit-ignore.txt (policy: docs/quality-gates.md).
 check-deps:
 	.venv/bin/pip check
-	.venv/bin/pip-audit -r requirements.txt
+	.venv/bin/pip-audit -r requirements.txt $(AUDIT_IGNORES)
 
 check:
 	$(PY) manage.py check

@@ -15,6 +15,10 @@ __pycache__/
 # Editor backups (per Task Plan L1)
 *.bak
 
+# Coverage (make coverage)
+.coverage
+coverage.xml
+
 # Django
 staticfiles/
 db.sqlite3
