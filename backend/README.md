@@ -11,7 +11,7 @@ yet (L4a and L7 onwards). Source of truth: System Design v2.1, Task Plan v3.1.
 | `config/bootstrap.py` | The one shared bootstrap: loads the env file, installs the PyMySQL shim. Used by `manage.py`, WSGI, pytest and mypy |
 | `config/settings/` | `base`, `local`, `production` (used for staging and production). Selected by `DJANGO_ENV` |
 | `config/urls.py` | Secret-path admin first, catalog routes, slug catch-all reserved for last |
-| `apps/common/` | `MonitoredCommand` (heartbeat, `GET_LOCK`, JSON log line), `heartbeat.ping`, `check_setup` smoke command |
+| `apps/common/` | `MonitoredCommand` (heartbeat, `GET_LOCK`, JSON log line), `heartbeat.ping`, `check_setup` smoke command, `cachekeys` (shared file cache keys and version) |
 | `apps/catalog/` | `/health` (keeps the `python` key; 503 if the DB is down) |
 | `apps/{sources,ingest,notify,stats,submissions}/` | Empty app shells, filled from L4 on |
 | `deploy/passenger_wsgi.py.example` | Template for the server app root (Phase D, do not deploy yet) |
@@ -128,10 +128,24 @@ MySQL 8 authentication.
 - Routes are written without `/job`. Generate URLs with `reverse()`, never hard-code `/job/...`.
 - Job-slug route goes last in `config/urls.py`. Reserved words: `api`, `out`, `health`, `static`, `sitemap.xml`.
 - Do not set `SECURE_PROXY_SSL_HEADER` until what Passenger forwards is confirmed on the host.
+- Build every cache key with `apps.common.cachekeys`, never by hand, so the version bump invalidates it. Code that changes jobs with `QuerySet.update()` or `bulk_*` calls `cachekeys.bump_version()` itself.
 
 ## Next steps (Task Plan v3.1)
 
 L4 models and migrations (plus `email_outbox`, `rate_limit_hit`, and the CI check rejecting column drops or renames), then L4a common utilities (`ratelimit`, `safe_fetch`), L5 classifier.
+
+## Shared file cache (L4a)
+
+Django's file-based cache, in one directory shared by every Passenger worker. Process memory would be per worker and empty after each cold start.
+
+- **Where:** `CACHE_DIR`. Defaults to `backend/.cache/local/` locally and `~/jobsboard-cache/<env>/` on the server, outside the web root and the release directory. Django creates it with mode 700, and `manage.py check` fails (`common.E001`) if an existing directory is wider.
+- **Keys:** `apps/common/cachekeys.py`. `job_page_key(slug)`, `listing_key(request.GET)` and `stats_key()` return `ndc:<version>:<namespace>:<digest>`.
+- **Invalidation:** `bump_version()` replaces the global version, so every earlier entry stops being found. Nothing is deleted key by key. Saving or deleting a `Job` through the ORM bumps it after the transaction commits (`apps/catalog/signals.py`), which covers admin edits.
+- **Listing keys:** `listing_key` ignores parameter order, the order of values in a comma-separated filter, unknown parameters, empty values and API defaults. Keep `LISTING_*` in `cachekeys.py` in step with the API's parameters.
+- **Lifetimes:** `CACHE_TTL` in settings: job page 600 s, listing 60 s, stats 300 s.
+- **What may be cached:** only what `cachekeys.is_cacheable(request, response)` accepts. A response that sets a cookie is never cached.
+- **Disk and inodes:** one file per entry, capped by `MAX_ENTRIES` (5000). `cachekeys.cache_usage()` reports entries and bytes for `rollup_stats` (L14B).
+- **Not wired in yet:** no view reads or writes the cache until response caching lands (L11B).
 
 ## Models and migrations (L4)
 
