@@ -214,7 +214,7 @@ email is about; cron runs `send_outbox` every 10 minutes to deliver it.
   outage or a bad credential never kills the queue.
 - **Dead rows alert.** Each one logs at `CRITICAL` on the `outbox` logger, and the
   run exits non-zero after finishing the batch, so the dead-man check
-  (`HC_URL_SEND_OUTBOX`) receives `/fail`. `/job/health/freshness` also reports them.
+  (`HC_URL_SEND_OUTBOX`) receives `/fail`.
 - **Concurrent senders.** Each row is locked (`SELECT ... FOR UPDATE SKIP LOCKED`)
   while it is sent and marked in the same transaction. Delivery is at-least-once:
   a crash after the server accepted a message but before the commit sends it again.

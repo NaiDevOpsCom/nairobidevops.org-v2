@@ -41,5 +41,9 @@ class Command(MonitoredCommand):
         if report.dead:
             # Every row was still processed. Failing the run is the alert: the
             # dead-man check gets /fail and cron mails the non-zero exit.
-            raise DeadLettersError(f"{report.dead} outbox message(s) went dead")
+            # The counts go in the message because a failed run logs no details.
+            raise DeadLettersError(
+                f"{report.dead} outbox message(s) went dead "
+                f"(sent={report.sent} retried={report.retried} skipped={report.skipped})"
+            )
         return report.as_dict()

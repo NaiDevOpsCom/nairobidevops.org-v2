@@ -9,8 +9,11 @@ SMTP server accepted the message but before the commit sends it again.
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import re
 import smtplib
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Protocol
@@ -78,6 +81,10 @@ class SmtpMailer:
         self._connection: Any = None
 
     def send(self, message: OutboundEmail) -> None:
+        if "\n" in message.subject or "\r" in message.subject:
+            # Header injection. Checked here so that the ValueError handler below can
+            # treat what is left (a malformed sender setting) as our problem.
+            raise PermanentDeliveryError("invalid message: line break in the subject")
         if self._connection is None:
             self._connection = get_connection(fail_silently=False)
         try:
@@ -96,8 +103,10 @@ class SmtpMailer:
             self.close()
             raise TemporaryDeliveryError(f"recipient deferred: {codes}") from exc
         except ValueError as exc:
-            # Django raises BadHeaderError (a ValueError) for a newline in a header.
-            raise PermanentDeliveryError(f"invalid message: {exc}") from exc
+            # The recipient and subject were checked before this point, so a header
+            # Django cannot build means DEFAULT_FROM_EMAIL is wrong. That is fixed by
+            # a deploy, not by killing every queued message.
+            raise TemporaryDeliveryError(f"cannot build the message: {exc}") from exc
         except (smtplib.SMTPException, OSError) as exc:
             # Everything else (connection, auth, sender, throttling) is about us or the
             # server, not this recipient, so it must not kill the row.
@@ -143,11 +152,21 @@ def backoff_after(attempts: int) -> timedelta | None:
     return BACKOFF[attempts - 1]
 
 
+def _address_forms(to_email: str) -> set[str]:
+    """The address as stored and as a mail server may echo it back (IDNA domain)."""
+    forms = {to_email}
+    local, at, domain = to_email.rpartition("@")
+    if at and domain:
+        with contextlib.suppress(UnicodeError):
+            forms.add(f"{local}@{domain.encode('idna').decode('ascii')}")
+    return {form for form in forms if form}
+
+
 def _clean_error(error: Exception, to_email: str) -> str:
     """Error text safe to store: no recipient address, bounded length."""
     text = str(error)
-    if to_email:
-        text = text.replace(to_email, REDACTED)
+    for form in _address_forms(to_email):
+        text = re.sub(re.escape(form), REDACTED, text, flags=re.IGNORECASE)
     return text[:MAX_ERROR_LENGTH]
 
 
@@ -185,7 +204,10 @@ def _mark_dead(row: EmailOutbox, reason: str) -> None:
     )
 
 
-def _deliver_one(pk: int, mailer: Mailer, now: datetime, report: DeliveryReport) -> None:
+def _deliver_one(
+    pk: int, mailer: Mailer, now: datetime, clock: Callable[[], datetime], report: DeliveryReport
+) -> None:
+    """Attempt one row. ``now`` decides what is due; ``clock`` times what happens to it."""
     with transaction.atomic():
         row = (
             EmailOutbox.objects.select_for_update(skip_locked=True)
@@ -216,12 +238,14 @@ def _deliver_one(pk: int, mailer: Mailer, now: datetime, report: DeliveryReport)
                 return
             row.status = EmailOutbox.Status.FAILED
             row.last_error = _clean_error(exc, row.to_email)
-            row.next_attempt_at = now + wait
+            # From the failure, not from the start of the batch: a batch of slow
+            # timeouts can outlast the first wait, and the retry would be due at once.
+            row.next_attempt_at = clock() + wait
             row.save(update_fields=["status", "attempts", "last_error", "next_attempt_at"])
             report.retried += 1
         else:
             row.status = EmailOutbox.Status.SENT
-            row.sent_at = now
+            row.sent_at = clock()
             row.last_error = ""
             row.save(update_fields=["status", "attempts", "last_error", "sent_at"])
             report.sent += 1
@@ -234,10 +258,14 @@ def deliver_due(
 
     One row failing never stops the rest. Only the two delivery errors are
     handled; anything else is a bug and propagates.
+
+    ``now`` fixes the clock for the whole batch (tests). Without it, each row's
+    ``sent_at`` or retry time is read when that row is dealt with.
     """
     if limit < 1:
         raise ValueError("limit must be at least 1")
     moment = now if now is not None else timezone.now()
+    clock: Callable[[], datetime] = (lambda: moment) if now is not None else timezone.now
     due = list(
         EmailOutbox.objects.filter(status__in=_DUE_STATUSES, next_attempt_at__lte=moment)
         .order_by("next_attempt_at", "pk")
@@ -246,7 +274,7 @@ def deliver_due(
     report = DeliveryReport()
     try:
         for pk in due:
-            _deliver_one(pk, mailer, moment, report)
+            _deliver_one(pk, mailer, moment, clock, report)
     finally:
         mailer.close()
     return report

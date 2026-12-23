@@ -375,8 +375,9 @@ def test_concurrent_senders_deliver_each_message_once() -> None:
     assert errors == []
     assert len(reports) == senders
     assert sorted(int(message.subject) for message in mailer.sent) == list(range(total))
+    # Not asserted: how many rows each sender skipped. A sender that reads the queue
+    # after another has committed sees fewer due rows, so that total varies.
     assert sum(report.sent for report in reports) == total
-    assert sum(report.sent + report.skipped for report in reports) == total * senders
     assert EmailOutbox.objects.filter(status=EmailOutbox.Status.SENT, attempts=1).count() == total
 
 
@@ -552,3 +553,95 @@ def test_command_uses_the_smtp_mailer_and_its_own_heartbeat() -> None:
     command = send_outbox.Command()
     assert isinstance(command.make_mailer(), SmtpMailer)
     assert command.heartbeat_env == "HC_URL_SEND_OUTBOX"
+
+
+# --- review follow-ups ------------------------------------------------------------------
+
+
+def test_a_malformed_sender_setting_is_retried_not_dead_lettered(settings: Any) -> None:
+    settings.DEFAULT_FROM_EMAIL = "NDC Jobs <jobs@example.org>\nBcc: x@example.com"
+    row = queue()
+    with pytest.raises(TemporaryDeliveryError, match="cannot build the message"):
+        SmtpMailer().send(OutboundEmail(RECIPIENT, "Subject", "Body"))
+
+    report = outbox.deliver_due(SmtpMailer(), now=NOON)
+
+    row.refresh_from_db()
+    assert report.as_dict() == {"sent": 0, "retried": 1, "dead": 0, "skipped": 0}
+    assert row.status == EmailOutbox.Status.FAILED  # fixed by a deploy, then sent
+    assert mail.outbox == []
+
+
+def test_a_retry_is_timed_from_the_failure_not_from_the_start_of_the_batch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = queue("k:1", next_attempt_at=NOON - timedelta(hours=2))
+    second = queue("k:2", next_attempt_at=NOON - timedelta(hours=1))
+    clock = {"now": NOON}
+    monkeypatch.setattr("django.utils.timezone.now", lambda: clock["now"])
+
+    class SlowOutage(FakeMailer):
+        def send(self, message: OutboundEmail) -> None:
+            clock["now"] += timedelta(minutes=15)  # each attempt times out slowly
+            raise TemporaryDeliveryError("timed out")
+
+    outbox.deliver_due(SlowOutage())
+
+    first.refresh_from_db()
+    second.refresh_from_db()
+    assert first.next_attempt_at == NOON + timedelta(minutes=15 + 10)
+    assert second.next_attempt_at == NOON + timedelta(minutes=30 + 10)
+    # Measured from the batch start, the second would be due at 12:10, before the
+    # batch has even finished at 12:30.
+    assert second.next_attempt_at > clock["now"]
+
+
+def test_sent_at_is_the_time_the_message_went_not_the_batch_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    row = queue()
+    clock = {"now": NOON}
+    monkeypatch.setattr("django.utils.timezone.now", lambda: clock["now"])
+
+    class Slow(FakeMailer):
+        def send(self, message: OutboundEmail) -> None:
+            clock["now"] += timedelta(minutes=3)
+            super().send(message)
+
+    outbox.deliver_due(Slow())
+    row.refresh_from_db()
+    assert row.sent_at == NOON + timedelta(minutes=3)
+
+
+@pytest.mark.parametrize(
+    "echoed",
+    [
+        "jefe@xn--bcher-kva.example",  # the IDNA form a mail server works with
+        "JEFE@BÜCHER.example",
+        "jefe@bücher.example",
+    ],
+)
+def test_the_recipient_is_redacted_in_the_form_the_server_echoes(echoed: str) -> None:
+    row = queue(to_email="jefe@bücher.example")
+
+    class Echo(FakeMailer):
+        def send(self, message: OutboundEmail) -> None:
+            raise TemporaryDeliveryError(f"450 <{echoed}> mailbox busy")
+
+    outbox.deliver_due(Echo(), now=NOON)
+    row.refresh_from_db()
+    assert row.status == EmailOutbox.Status.FAILED
+    assert row.last_error == f"450 <{outbox.REDACTED}> mailbox busy"
+
+
+def test_the_dead_letter_error_carries_the_batch_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    queue("k:dead", next_attempt_at=datetime(2020, 1, 1, tzinfo=UTC))
+    queue("k:fine", to_email="ok@example.com", next_attempt_at=datetime(2020, 1, 2, tzinfo=UTC))
+    mailer = FakeMailer()
+    mailer.reject = {RECIPIENT}
+    use_mailer(monkeypatch, mailer)
+    # A failed run logs no details, so the message is where the counts survive.
+    with pytest.raises(
+        send_outbox.DeadLettersError, match=r"1 .*dead \(sent=1 retried=0 skipped=0\)"
+    ):
+        send_outbox.Command().run(limit=50)
