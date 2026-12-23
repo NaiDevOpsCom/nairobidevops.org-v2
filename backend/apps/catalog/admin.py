@@ -18,9 +18,11 @@ from typing import TYPE_CHECKING, Any
 
 from django import forms
 from django.contrib import admin, messages
+from django.contrib.admin.models import LogEntry
 from django.core.exceptions import PermissionDenied
 from django.db.models import Model, QuerySet, URLField
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 from django.utils.safestring import SafeString
@@ -34,10 +36,9 @@ from .models import Company, Job, PendingJob, Posting, Source, SyncRun, Uncatego
 if TYPE_CHECKING:
     _JobAdminBase = admin.ModelAdmin[Job]
     _SourceAdminBase = admin.ModelAdmin[Source]
-    _CompanyAdminBase = admin.ModelAdmin[Company]
     _ListFilterBase = admin.SimpleListFilter
 else:
-    _JobAdminBase = _SourceAdminBase = _CompanyAdminBase = admin.ModelAdmin
+    _JobAdminBase = _SourceAdminBase = admin.ModelAdmin
     _ListFilterBase = admin.SimpleListFilter
 
 PROMOTE_REMINDER = (
@@ -92,13 +93,13 @@ class SourceAdmin(_SourceAdminBase):
 
 
 @admin.register(Company)
-class CompanyAdmin(_CompanyAdminBase):
+class CompanyAdmin(ReadOnlyAdmin):
+    """Companies are created by the pipeline, which derives ``normalized_name`` (the
+    dedupe key) from the name. A hand-made or renamed row would carry a wrong key."""
+
     list_display = ("name", "normalized_name", "created_at")
     search_fields = ("name", "normalized_name")
-    readonly_fields = ("normalized_name", "created_at")  # the dedupe key depends on it
-
-    def has_delete_permission(self, request: HttpRequest, obj: Model | None = None) -> bool:
-        return False
+    fields = ("name", "normalized_name", "created_at")
 
 
 # --- jobs --------------------------------------------------------------------------------
@@ -209,6 +210,27 @@ class _JobAdminCore(_JobAdminBase):
     def has_delete_permission(self, request: HttpRequest, obj: Model | None = None) -> bool:
         return False  # reject or let it expire; the tombstone is kept 12 months
 
+    def save_model(self, request: HttpRequest, obj: Job, form: Any, change: bool) -> None:
+        # Only what the form changed. Saving the whole row would write back the status,
+        # role and track as they were when the page loaded, undoing a decision or a
+        # promotion another moderator made in the meantime.
+        edited = [name for name in form.changed_data if name in form.fields]
+        if edited:
+            obj.save(update_fields=[*edited, "updated_at"])
+
+    def log_change(self, request: HttpRequest, obj: Job, message: Any) -> LogEntry:
+        # The queues are proxy models. A row leaves its queue once decided or promoted,
+        # so history kept under the proxy would become unreachable: keep it on Job.
+        concrete = obj if type(obj) is Job else Job.objects.get(pk=obj.pk)
+        return super().log_change(request, concrete, message)
+
+    def history_view(
+        self, request: HttpRequest, object_id: str, extra_context: dict[str, Any] | None = None
+    ) -> HttpResponse:
+        if self.model is not Job:
+            return HttpResponseRedirect(reverse("admin:catalog_job_history", args=[object_id]))
+        return super().history_view(request, object_id, extra_context)
+
     @admin.display(description="Description")
     def description_text(self, obj: Job) -> SafeString:
         return plain_text(obj.description)
@@ -242,23 +264,23 @@ class _JobAdminCore(_JobAdminBase):
         if done:
             self.message_user(request, f"{verb}: {done} job(s).", messages.SUCCESS)
 
-    @admin.action(description="Mark as Verified")
+    @admin.action(description="Mark as Verified", permissions=["change"])
     def mark_verified(self, request: HttpRequest, queryset: QuerySet[Job]) -> None:
         self._each(
             request, queryset, "Marked verified", lambda j: moderation.set_verified(j.pk, True)
         )
 
-    @admin.action(description="Remove Verified")
+    @admin.action(description="Remove Verified", permissions=["change"])
     def clear_verified(self, request: HttpRequest, queryset: QuerySet[Job]) -> None:
         self._each(
             request, queryset, "Removed verified", lambda j: moderation.set_verified(j.pk, False)
         )
 
-    @admin.action(description="Feature for 30 days")
+    @admin.action(description="Feature for 30 days", permissions=["change"])
     def feature_30_days(self, request: HttpRequest, queryset: QuerySet[Job]) -> None:
         self._each(request, queryset, "Featured for 30 days", lambda j: moderation.feature(j.pk))
 
-    @admin.action(description="Remove Featured")
+    @admin.action(description="Remove Featured", permissions=["change"])
     def remove_featured(self, request: HttpRequest, queryset: QuerySet[Job]) -> None:
         self._each(request, queryset, "Removed featured", lambda j: moderation.unfeature(j.pk))
 
@@ -376,11 +398,11 @@ class PendingJobAdmin(_JobAdminCore):
                     return HttpResponseRedirect(request.get_full_path())
         return super().changelist_view(request, extra_context)
 
-    @admin.action(description="Approve selected jobs")
+    @admin.action(description="Approve selected jobs", permissions=["change"])
     def approve_selected(self, request: HttpRequest, queryset: QuerySet[Job]) -> None:
         self._decide(request, list(queryset.values_list("pk", flat=True)), approve=True)
 
-    @admin.action(description="Reject selected jobs")
+    @admin.action(description="Reject selected jobs", permissions=["change"])
     def reject_selected(self, request: HttpRequest, queryset: QuerySet[Job]) -> None:
         self._decide(request, list(queryset.values_list("pk", flat=True)), approve=False)
 
@@ -453,6 +475,10 @@ class UncategorisedJobAdmin(_JobAdminCore):
         return super().changelist_view(request, extra_context)
 
     def save_model(self, request: HttpRequest, obj: Job, form: Any, change: bool) -> None:
+        if not isinstance(form, PromoteForm):
+            # The job's own page: badges and the close date, saved like any other job.
+            super().save_model(request, obj, form, change)
+            return
         role = form.cleaned_data.get("role_type", UNCATEGORISED)
         if role == UNCATEGORISED or "role_type" not in form.changed_data:
             return  # the row was left alone; nothing else on it is editable here
@@ -468,7 +494,7 @@ class UncategorisedJobAdmin(_JobAdminCore):
             messages.WARNING,
         )
 
-    @admin.action(description="Reject selected (pending review only)")
+    @admin.action(description="Reject selected (pending review only)", permissions=["change"])
     def reject_selected(self, request: HttpRequest, queryset: QuerySet[Job]) -> None:
         for job in queryset:
             try:

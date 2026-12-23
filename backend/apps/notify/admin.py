@@ -93,6 +93,8 @@ class EmailOutboxAdmin(ReadOnlyAdmin):
             if changed:
                 self.log_change(request, row, "Queued again after dead")
                 requeued += 1
+            else:
+                skipped += 1  # someone else requeued it between the two queries
         if requeued:
             self.message_user(request, f"Queued {requeued} email(s) again.", messages.SUCCESS)
         if skipped:

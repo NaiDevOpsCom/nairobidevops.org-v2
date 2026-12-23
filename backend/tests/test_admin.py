@@ -502,12 +502,16 @@ def test_feed_text_is_shown_escaped_never_rendered(client: Client, owner: User) 
         apply_url="https://example.org/apply",
         review_flags=[SCRIPT],
     )
+    notification = Notification.objects.create(
+        kind="digest", period_key="2026-12-23", body=SCRIPT, last_error=SCRIPT
+    )
     pages = [
         url("catalog_job_change", job.pk),
         url("catalog_pendingjob_changelist"),
         url("catalog_posting_change", posting.pk),
         url("catalog_syncrun_change", run.pk),
         url("submissions_submission_change", submission.pk),
+        url("notify_notification_change", notification.pk),
     ]
     for page in pages:
         html = client.get(page).content.decode()
@@ -538,6 +542,7 @@ def test_feed_urls_are_text_not_links(client: Client, owner: User) -> None:
         "catalog_uncategorisedjob",
         "catalog_posting",
         "catalog_syncrun",
+        "catalog_company",
         "notify_notification",
         "notify_emailoutbox",
         "submissions_submission",
@@ -658,3 +663,158 @@ def test_an_email_cannot_be_edited_even_with_change_permission(client: Client, o
     client.post(url("notify_emailoutbox_change", email.pk), {"to_email": "attacker@example.com"})
     email.refresh_from_db()
     assert email.to_email == "employer@example.com"
+
+
+# --- review follow-ups: permissions, concurrent edits, history ----------------------------
+
+
+def view_only(client: Client, *codenames: str) -> User:
+    staff = User.objects.create_user("reader", password=None, is_staff=True)
+    staff.user_permissions.add(*Permission.objects.filter(codename__in=codenames))
+    client.force_login(staff)
+    return staff
+
+
+@pytest.mark.parametrize(
+    ("page", "permission", "action"),
+    [
+        ("catalog_job", "view_job", "mark_verified"),
+        ("catalog_job", "view_job", "clear_verified"),
+        ("catalog_job", "view_job", "feature_30_days"),
+        ("catalog_job", "view_job", "remove_featured"),
+        ("catalog_pendingjob", "view_pendingjob", "approve_selected"),
+        ("catalog_pendingjob", "view_pendingjob", "reject_selected"),
+        ("catalog_uncategorisedjob", "view_uncategorisedjob", "reject_selected"),
+    ],
+)
+def test_view_only_staff_cannot_run_any_action(
+    client: Client, page: str, permission: str, action: str
+) -> None:
+    job = make_job(
+        role_type=UNCATEGORISED if "uncategorised" in page else "SRE",
+        verified=True,
+        is_featured=True,
+        featured_until=timezone.now() + timedelta(days=5),
+    )
+    before = Job.objects.values().get(pk=job.pk)
+    view_only(client, permission)
+    assert client.get(url(f"{page}_changelist")).status_code == 200
+
+    client.post(
+        url(f"{page}_changelist"),
+        {"action": action, "_selected_action": [str(job.pk)], "index": "0"},
+    )
+
+    assert Job.objects.values().get(pk=job.pk) == before
+    assert LogEntry.objects.count() == 0
+
+
+def test_view_only_staff_cannot_promote_from_the_list(client: Client) -> None:
+    job = make_job(title="Chief Vibes Officer", role_type=UNCATEGORISED)
+    view_only(client, "view_uncategorisedjob")
+    client.post(url("catalog_uncategorisedjob_changelist"), promote_post(job, "SRE"))
+    job.refresh_from_db()
+    assert job.role_type == UNCATEGORISED
+
+
+def test_a_badge_save_writes_only_the_edited_columns(
+    client: Client, owner: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = make_job(status=Job.Status.ACTIVE)
+    saved: list[Any] = []
+    original = Job.save
+
+    def spy(self: Job, *args: Any, **kwargs: Any) -> None:
+        saved.append(kwargs.get("update_fields"))
+        original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Job, "save", spy)
+    client.post(url("catalog_job_change", job.pk), change_post(verified="on"))
+    # A whole-row save would write back status, role and track as read at the start of
+    # the request, undoing a decision or promotion another moderator committed meanwhile.
+    assert saved == [["verified", "updated_at"]]
+
+
+def test_badges_can_be_set_on_an_uncategorised_jobs_own_page(client: Client, owner: User) -> None:
+    job = make_job(title="Chief Vibes Officer", role_type=UNCATEGORISED)
+    closes = timezone.now() + timedelta(days=9)
+    response = client.post(
+        url("catalog_uncategorisedjob_change", job.pk),
+        change_post(
+            verified="on",
+            closes_at_0=closes.strftime("%Y-%m-%d"),
+            closes_at_1=closes.strftime("%H:%M:%S"),
+        ),
+    )
+    assert response.status_code == 302, response.context["adminform"].form.errors
+    job.refresh_from_db()
+    assert job.verified is True
+    assert job.closes_at is not None
+    assert job.role_type == UNCATEGORISED  # the detail page never promotes
+
+
+def test_queue_history_is_kept_on_the_job_and_stays_reachable(client: Client, owner: User) -> None:
+    promoted = make_job(title="Chief Vibes Officer", role_type=UNCATEGORISED)
+    client.post(url("catalog_uncategorisedjob_changelist"), promote_post(promoted, "SRE"))
+    rejected = make_job(title="Head of Synergy", role_type=UNCATEGORISED, dedup_key="r" * 64)
+    client.post(
+        url("catalog_uncategorisedjob_changelist"),
+        {"action": "reject_selected", "_selected_action": [str(rejected.pk)], "index": "0"},
+    )
+    approved = make_job(dedup_key="a" * 64)
+    client.post(url("catalog_pendingjob_changelist"), {"_approve": str(approved.pk)})
+
+    entries = LogEntry.objects.all()
+    assert {entry.object_id for entry in entries} == {
+        str(promoted.pk),
+        str(rejected.pk),
+        str(approved.pk),
+    }
+    # All under the concrete Job, none under a queue the row has since left.
+    assert set(entries.values_list("content_type__app_label", "content_type__model")) == {
+        ("catalog", "job")
+    }
+    history = client.get(url("catalog_job_history", promoted.pk))
+    assert history.status_code == 200
+    message = entries.get(object_id=str(promoted.pk)).get_change_message()
+    assert message and message in history.content.decode()
+
+
+@pytest.mark.parametrize("queue", ["catalog_pendingjob", "catalog_uncategorisedjob"])
+def test_a_queues_history_link_leads_to_the_jobs_history(
+    client: Client, owner: User, queue: str
+) -> None:
+    job = make_job(role_type=UNCATEGORISED)
+    response = client.get(url(f"{queue}_history", job.pk))
+    assert response.status_code == 302
+    assert response["Location"] == reverse("admin:catalog_job_history", args=[job.pk])
+
+
+def test_a_company_cannot_be_renamed_away_from_its_dedupe_key(client: Client, owner: User) -> None:
+    company = make_job().company
+    response = client.post(url("catalog_company_change", company.pk), {"name": "Renamed"})
+    assert response.status_code == 403
+    company.refresh_from_db()
+    assert (company.name, company.normalized_name) == ("Acme", "acme")
+
+
+def test_an_email_requeued_by_someone_else_is_reported_not_ignored(
+    client: Client, owner: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dead = make_email("k:dead", EmailOutbox.Status.DEAD, attempts=6)
+    real_filter = EmailOutbox.objects.filter
+
+    def lose_the_race(*args: Any, **kwargs: Any) -> Any:
+        if "pk" in kwargs:  # the conditional update: another admin got there first
+            real_filter(pk=kwargs["pk"]).update(status=EmailOutbox.Status.PENDING)
+        return real_filter(*args, **kwargs)
+
+    monkeypatch.setattr(EmailOutbox.objects, "filter", lose_the_race)
+    response = client.post(
+        url("notify_emailoutbox_changelist"),
+        {"action": "queue_again", "_selected_action": [str(dead.pk)], "index": "0"},
+    )
+    shown = messages_of(response)
+    assert any("only dead ones" in message for message in shown), shown
+    assert not any("Queued" in message for message in shown)
+    assert LogEntry.objects.count() == 0

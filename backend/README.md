@@ -202,10 +202,10 @@ The admin lives at `/job/<ADMIN_PATH>/`. Create a user with
 |---|---|
 | **Pending review** | The queue, oldest first. **Approve** and **Reject** on each row are one click; both are also bulk actions. A job leaves the queue when decided |
 | **Uncategorised titles** | Open jobs no classifier rule recognised, from the last 7 days by default, with the rule that fired. Pick a role in the row and Save to promote one job; the track follows the role |
-| **Jobs** | Everything, with filters and search. Set Verified, Featured and its end date, and the close date here or with the bulk actions |
+| **Jobs** | Everything, with filters and search. Set Verified, Featured and its end date, and the close date on a job's own page. Verified and Featured are also bulk actions |
 | **Email outbox** | Filter by status `dead`, then "Queue dead emails again" once the cause is fixed |
-| Sources, Companies | Source settings (enabled, limits, attribution). Health and last success are recorded by sync runs |
-| Postings, Sync runs, Notifications, Submissions | Read-only records |
+| Sources | Source settings (enabled, limits, attribution); a source can be added here. Health and last success are recorded by sync runs |
+| Companies, Postings, Sync runs, Notifications, Submissions | Read-only records |
 
 Rules the admin enforces:
 
@@ -221,5 +221,10 @@ Rules the admin enforces:
   escaped, as text.
 - **Personal data stays off list pages.** Recipient and contact details appear only on a
   record's own page.
-- **Nothing is added or deleted by hand.** Jobs, postings, runs, notifications, emails and
-  submissions come from code; reject a job or disable a source instead of deleting it.
+- **Pipeline records are not added or deleted by hand.** Jobs, companies, postings, runs,
+  notifications, emails and submissions come from code. Only a source can be added. Reject
+  a job or disable a source instead of deleting it.
+- **Changing data needs the change permission.** Staff with view permission alone can
+  browse the lists; every action and row button is refused for them.
+- **History is kept on the job.** Decisions and promotions made from either queue are in
+  the job's History, which the queues link to.
