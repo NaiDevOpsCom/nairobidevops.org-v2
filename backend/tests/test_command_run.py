@@ -378,3 +378,47 @@ def test_last_run_is_one_query_on_the_command_index() -> None:
             cursor.execute("EXPLAIN " + queries[0]["sql"])
             plan = " ".join(str(value) for row in cursor.fetchall() for value in row)
         assert "commandrun_cmd_started_idx" in plan
+
+
+# --- review follow-ups ------------------------------------------------------------------
+
+
+def test_a_run_is_recorded_as_finished_even_if_releasing_the_lock_fails(
+    pings: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken_release(self: MonitoredCommand) -> None:
+        raise DatabaseError("connection lost")
+
+    monkeypatch.setattr(MonitoredCommand, "_release_lock", broken_release)
+    with pytest.raises(DatabaseError):
+        Succeeds().handle()
+    row = CommandRun.objects.get()
+    assert row.outcome == CommandRun.Outcome.SUCCESS
+    assert row.finished_at is not None
+    assert row.counts["fetched"] == 12
+
+
+def test_a_run_wrongly_marked_stale_records_its_real_outcome_when_it_ends() -> None:
+    row_id = runlog.start(NAME, "slow-run")
+    assert row_id is not None
+    CommandRun.objects.filter(pk=row_id).update(started_at=NOON - timedelta(hours=3))
+    assert runlog.mark_stale(now=NOON) == 1
+
+    assert runlog.finish(row_id, outcome="success", duration_s=10_800, details={"done": 1})
+
+    row = CommandRun.objects.get()
+    assert (row.outcome, row.error) == (CommandRun.Outcome.SUCCESS, "")
+    assert row.finished_at is not None
+
+
+def test_purge_leaves_a_long_command_alone_until_a_full_day_has_passed() -> None:
+    # A command may set a limit longer than the two-hour default; the purge cannot know it.
+    row_id = runlog.start(NAME, "long-run")
+    assert row_id is not None
+    CommandRun.objects.filter(pk=row_id).update(started_at=NOON - timedelta(hours=5))
+    runlog.purge_old(now=NOON)
+    assert CommandRun.objects.get().outcome == CommandRun.Outcome.RUNNING
+
+    runlog.purge_old(now=NOON + timedelta(hours=20))
+    row = CommandRun.objects.get()
+    assert (row.outcome, row.error) == (CommandRun.Outcome.FAILED, runlog.STALE_ERROR)

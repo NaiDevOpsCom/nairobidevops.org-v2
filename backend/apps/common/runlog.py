@@ -25,6 +25,8 @@ logger = logging.getLogger("commands")
 RETENTION_DAYS = 90
 #: A run still ``running`` after this long is taken to have died.
 STALE_AFTER = timedelta(hours=2)
+#: The purge does not know each command's own limit, so it uses one no command exceeds.
+PURGE_STALE_AFTER = timedelta(hours=24)
 PURGE_BATCH = 500
 MAX_ERROR_LENGTH = 1000
 MAX_COUNTS_LENGTH = 4000
@@ -61,7 +63,11 @@ def finish(
     details: dict[str, Any] | None = None,
     error: str = "",
 ) -> bool:
-    """Record how a run ended. Returns False if nothing was written."""
+    """Record how a run ended. Returns False if nothing was written.
+
+    A row already marked stale is overwritten: the stale mark is a guess that the
+    process died, and a run that reports its own end has proved the guess wrong.
+    """
     if row_id is None:
         return False
     try:
@@ -131,13 +137,14 @@ def purge_old(
 ) -> int:
     """Delete rows that started more than ``days`` ago, in short batches.
 
-    For the nightly ``purge_old`` command. Also marks stale runs first, so a command
-    whose cron has stopped altogether does not keep a ``running`` row.
+    Also marks runs stale first, so a command whose cron has stopped altogether does
+    not keep a ``running`` row. It uses ``PURGE_STALE_AFTER`` (24 hours), not each
+    command's own limit, which only the command knows.
     """
     if days < 1 or batch < 1:
         raise ValueError("days and batch must be at least 1")
     moment = now or timezone.now()
-    mark_stale(now=moment)
+    mark_stale(older_than=PURGE_STALE_AFTER, now=moment)
     cutoff = moment - timedelta(days=days)
     deleted = 0
     while True:

@@ -71,6 +71,11 @@ class MonitoredCommand(BaseCommand):
         heartbeat.ping(self.heartbeat_env, "/start")
         try:
             details = self.run(*args, **options) or {}
+            # Recorded here, before the lock is released: if the release fails the run
+            # itself still succeeded and must not be left showing as running.
+            runlog.finish(
+                row_id, outcome=outcome, duration_s=time.monotonic() - started, details=details
+            )
         except Exception as exc:
             outcome = "failed"
             heartbeat.ping(self.heartbeat_env, "/fail")
@@ -87,9 +92,6 @@ class MonitoredCommand(BaseCommand):
         finally:
             self._release_lock()
         heartbeat.ping(self.heartbeat_env)
-        runlog.finish(
-            row_id, outcome=outcome, duration_s=time.monotonic() - started, details=details
-        )
         self._log(run_id, outcome, started, details)
 
     def _log(self, run_id: str, outcome: str, started: float, details: dict[str, Any]) -> None:
