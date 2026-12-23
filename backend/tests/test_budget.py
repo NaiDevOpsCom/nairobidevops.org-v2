@@ -57,8 +57,9 @@ def test_sources_with_no_published_limit_default_to_24_a_day() -> None:
 def test_a_limit_of_one_leaves_nothing_for_scheduled_runs() -> None:
     source = make_source(limit=1)
     assert budget.allowance(source) == 0
+    scheduled = make_run(source)
     with pytest.raises(BudgetExhaustedError):
-        budget.consume(make_run(source), now=NOON)
+        budget.consume(scheduled, now=NOON)
     assert budget.consume(make_run(source), reserved=True, now=NOON) == 0
 
 
@@ -79,8 +80,9 @@ def test_three_scheduled_fetches_then_the_fourth_is_refused() -> None:
     for hour in (3, 11, 19):
         scheduled_run(source, NOON.replace(hour=hour))
     late = make_run(source, NOON.replace(hour=22))
+    ten_pm = NOON.replace(hour=22)
     with pytest.raises(BudgetExhaustedError) as refused:
-        budget.consume(late, now=NOON.replace(hour=22))
+        budget.consume(late, now=ten_pm)
     assert (refused.value.used, refused.value.allowance, refused.value.reserved) == (3, 3, False)
     assert "remotive" in str(refused.value)
     late.refresh_from_db()
@@ -109,8 +111,9 @@ def test_a_manual_run_may_use_the_last_fetch_but_no_more() -> None:
         scheduled_run(source, NOON.replace(hour=hour))
     manual = make_run(source, NOON.replace(hour=20))
     assert budget.consume(manual, reserved=True, now=NOON.replace(hour=20)) == 0
+    eight_pm = NOON.replace(hour=20)
     with pytest.raises(BudgetExhaustedError) as refused:
-        budget.consume(manual, reserved=True, now=NOON.replace(hour=20))
+        budget.consume(manual, reserved=True, now=eight_pm)
     assert refused.value.reserved is True
 
 
@@ -146,8 +149,9 @@ def test_the_budget_resets_at_midnight_utc() -> None:
     late = datetime(2026, 12, 23, 23, 59, 59, tzinfo=UTC)
     for _ in range(3):
         scheduled_run(source, late)
+    refused_run = make_run(source, late)
     with pytest.raises(BudgetExhaustedError):
-        budget.consume(make_run(source, late), now=late)
+        budget.consume(refused_run, now=late)
 
     midnight = datetime(2026, 12, 24, 0, 0, 0, tzinfo=UTC)
     assert budget.used_today(source, midnight) == 0
@@ -265,9 +269,10 @@ def test_a_skipped_run_is_recorded_and_expires_nothing() -> None:
     for hour in (3, 11, 19):
         scheduled_run(source, NOON.replace(hour=hour))
     run = make_run(source, NOON.replace(hour=22), would_expire=17)
+    ten_pm = NOON.replace(hour=22)
     with pytest.raises(BudgetExhaustedError):
-        budget.consume(run, now=NOON.replace(hour=22))
-    assert budget.record_skip(run, now=NOON.replace(hour=22)) is False  # the first skip
+        budget.consume(run, now=ten_pm)
+    assert budget.record_skip(run, now=ten_pm) is False  # the first skip
 
     run.refresh_from_db()
     assert run.status == SyncRun.Status.SKIPPED_BUDGET
