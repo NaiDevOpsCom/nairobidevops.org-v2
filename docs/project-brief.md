@@ -37,7 +37,7 @@ Nairobi DevOps Community · 22 December 2026 (admin access hardening)
 - Clean, readable, maintainable code. Type hints everywhere, mypy clean. Pydantic models for (a) the normalized internal job and (b) each source's RAW response shape.
 - Separate concerns: collectors (HTTP/parse only), pipeline (normalize/classify/dedupe), models/queries (DB), views/API (HTTP). Never mix HTTP calls, parsing, and ORM queries in one function.
 - Inject the HTTP client so collectors are testable without the network.
-- All code passes ruff, mypy, ESLint, Prettier. pytest tests are required for normalizers, classifier, dedupe, expiry logic, anomaly breaker, fetch budget, outbox backoff, rate limiting, `safe_fetch`, API client error handling, and queries. Frontend: `tsc --noEmit` clean. `manage.py check --deploy` clean with production settings.
+- All code passes ruff, mypy, ESLint, Prettier. pytest tests are required for normalizers, classifier, dedupe, expiry logic, anomaly breaker, fetch budget, outbox backoff, rate limiting, `safe_fetch`, API client error handling, and queries. Frontend: `tsc --noEmit` clean. `manage.py check --deploy` with production settings shows only the documented deliberate warnings and fails on any other warning.
 
 ## Third-Party Sources
 - Each source gets its own adapter mapping its response into ONE internal schema. Fetch via scheduled cron, never per page load; serve from our DB.

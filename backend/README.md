@@ -102,20 +102,20 @@ If the admin loads but its CSS or login redirect points at `/static/` or `/admin
 ## Quality gates
 
 ```bash
-make gate        # ruff, ruff format --check, mypy, pytest, manage.py check, pip check, pip-audit
+make gate        # ruff, ruff format --check, mypy, pytest, manage.py check, deploy check, pip check, pip-audit
 ```
 
 The full suite needs MySQL 8: the model and FULLTEXT tests create `test_ndc_jobs_local`.
 Set the `DB_*` variables before `make test` and make sure the test user may create
 that database. Only the health check stubs the DB.
 
-Production-settings check (needs a secret key):
+Production-settings deploy check (run by `make gate` and CI via `scripts/check_deploy.py`):
 
 ```bash
-DJANGO_ENV=production DJANGO_SECRET_KEY=x ALLOWED_HOSTS=nairobidevops.org FORCE_SCRIPT_NAME=/job .venv/bin/python manage.py check --deploy
+.venv/bin/python scripts/check_deploy.py
 ```
 
-Three warnings are expected and deliberate until they are staged in: `W005` (HSTS subdomains), `W021` (HSTS preload), `W008` (SSL redirect, off until we confirm what Passenger forwards). A placeholder secret key also raises `W009`; use a real key to see the true warning set. Anything else is a defect.
+It runs Django's deploy checks with production settings and fails on anything outside the allowlist. Three warnings are expected and deliberate until they are staged in: `W005` (HSTS subdomains), `W021` (HSTS preload), `W008` (SSL redirect, off until we confirm what Passenger forwards). The script uses a placeholder secret key, so `W009` is also expected; set `DJANGO_SECRET_KEY` to a real key to see the true production warning set. Anything else is a defect.
 
 ## Changing dependencies
 

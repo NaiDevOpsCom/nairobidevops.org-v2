@@ -30,6 +30,7 @@ typecheck:
 # Local gate subset available at scaffold stage (Task Plan "Local gate")
 gate: lint typecheck test
 	$(PY) manage.py check
+	$(PY) scripts/check_deploy.py
 	$(PY) manage.py makemigrations --check --dry-run
 	$(PY) scripts/check_migrations.py
 	.venv/bin/pip check

@@ -519,7 +519,7 @@ flowchart TD
 
 ### Django deploy-security settings
 
-`SECURE_HSTS_SECONDS` staged 300, then 1 week, then 1 year (no `preload` until the domain and all subdomains are stable); `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`, `SESSION_COOKIE_HTTPONLY`, `SECURE_CONTENT_TYPE_NOSNIFF`, `X_FRAME_OPTIONS = "DENY"`, `SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"`. Set `SECURE_PROXY_SSL_HEADER` only after confirming what Passenger forwards (**Unverified**); wrong settings cause redirect loops. `manage.py check --deploy` is part of the local gate and CI: allow only the deliberate `W005`, `W021` and `W008` warnings (and `W009` with a placeholder secret key), and fail on any other warning.
+`SECURE_HSTS_SECONDS` staged 300, then 1 week, then 1 year (no `preload` until the domain and all subdomains are stable); `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`, `SESSION_COOKIE_HTTPONLY`, `SECURE_CONTENT_TYPE_NOSNIFF`, `X_FRAME_OPTIONS = "DENY"`, `SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"`. Set `SECURE_PROXY_SSL_HEADER` only after confirming what Passenger forwards (**Unverified**); wrong settings cause redirect loops. `manage.py check --deploy` is part of the local gate and CI (run by `backend/scripts/check_deploy.py` with production settings): allow only the deliberate `W005`, `W021` and `W008` warnings (and `W009` with a placeholder secret key), and fail on any other warning.
 
 ### Supply chain and deploy access
 
