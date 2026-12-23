@@ -1,7 +1,8 @@
 PY ?= .venv/bin/python
 PIP ?= .venv/bin/pip
 
-.PHONY: venv install run migrate check-setup test lint typecheck gate compile
+.PHONY: venv install run migrate check-setup test test-tools lint typecheck \
+	check check-migrations check-deps check-deploy gate compile
 
 venv:
 	python3.12 -m venv .venv
@@ -18,22 +19,49 @@ migrate:
 check-setup:
 	$(PY) manage.py check_setup
 
-test:
-	.venv/bin/pytest -q
+# --- Quality gate ---------------------------------------------------------------
+# CI (.github/workflows/backend-ci.yml) runs these same targets one step at a
+# time, so a check cannot pass here and fail there. Add a new check as a target,
+# then add it to `gate` and to the workflow.
 
 lint:
-	.venv/bin/ruff check . && .venv/bin/ruff format --check .
+	.venv/bin/ruff check .
+	.venv/bin/ruff format --check .
 
 typecheck:
 	.venv/bin/mypy .
 
-# Local gate subset available at scaffold stage (Task Plan "Local gate")
-gate: lint typecheck test
-	$(PY) manage.py check
+# No model change without a migration, and no column drop or rename
+# (expand-then-contract).
+check-migrations:
 	$(PY) manage.py makemigrations --check --dry-run
 	$(PY) scripts/check_migrations.py
+
+# Needs MySQL 8: FULLTEXT, upserts and strict mode cannot be tested on SQLite.
+test:
+	.venv/bin/pytest -q
+
+check-deps:
 	.venv/bin/pip check
 	.venv/bin/pip-audit -r requirements.txt
+
+check:
+	$(PY) manage.py check
+
+# Production settings must load and pass Django's deploy checks. The secrets are
+# generated on the spot, so no real one is needed and W009 (weak key) cannot hide.
+# The warnings in DEPLOY_EXPECTED are staged in deliberately (see README); any
+# other finding fails the gate.
+check-deploy:
+	$(PY) scripts/check_deploy.py
+
+# Local gate (Task Plan "Local gate"), backend half
+gate: lint typecheck check-migrations test check-deps check check-deploy
+
+# Tests for tools/github-issues, which also validate the plan files. Not part of
+# `gate` because it is not backend code; CI runs it as its own step.
+test-tools:
+	cd .. && backend/.venv/bin/pytest -q tools/github-issues
 
 # Regenerate hashed lockfiles after editing the .in files
 compile:

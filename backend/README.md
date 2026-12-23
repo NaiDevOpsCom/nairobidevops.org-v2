@@ -98,14 +98,30 @@ If the admin loads but its CSS or login redirect points at `/static/` or `/admin
 ## Quality gates
 
 ```bash
-make gate        # ruff, ruff format --check, mypy, pytest, manage.py check, pip check, pip-audit
+make gate        # everything below, in this order
 ```
+
+| Target | Runs |
+|---|---|
+| `make lint` | `ruff check`, `ruff format --check` |
+| `make typecheck` | `mypy` (strict) |
+| `make check-migrations` | `makemigrations --check --dry-run`, `scripts/check_migrations.py` |
+| `make test` | `pytest` on MySQL |
+| `make check-deps` | `pip check`, `pip-audit` |
+| `make check` | `manage.py check` |
+| `make check-deploy` | `manage.py check --deploy` with production settings (`scripts/check_deploy.py`) |
+
+CI (`.github/workflows/backend-ci.yml`) runs the same targets, one step each, on every pull
+request and every push to `pre-staging` or `main` that touches `backend/`, against a MySQL 8.0
+service. A check that passes locally and fails there is a defect in the gate: add new checks
+as a Makefile target first, then to `gate` and to the workflow. CI also runs `make test-tools`
+(the `tools/github-issues` tests, which validate the plan files).
 
 The full suite needs MySQL 8: the model and FULLTEXT tests create `test_ndc_jobs_local`.
 Set the `DB_*` variables before `make test` and make sure the test user may create
 that database. Only the health check stubs the DB.
 
-Production-settings check (needs a secret key):
+Production-settings check by hand (`make check-deploy` does this with generated secrets and fails on any warning other than the three below):
 
 ```bash
 DJANGO_ENV=production DJANGO_SECRET_KEY=x ALLOWED_HOSTS=nairobidevops.org FORCE_SCRIPT_NAME=/job .venv/bin/python manage.py check --deploy
