@@ -18,6 +18,10 @@ For every hop ``safe_fetch``:
 5. applies a connect and read timeout, a total deadline and a response size cap,
    and sends no cookies, no credentials and a fixed user agent.
 
+The total deadline is a hard bound on the whole call: name resolution, connecting,
+the TLS handshake, the headers and the body all count against it, however slowly a
+server sends.
+
 The resolver and the transport are parameters, so tests never touch the network.
 
 Rule: nothing outside this module may fetch an untrusted URL. ``/job/out/<id>`` only
@@ -28,15 +32,17 @@ System Design v2.1 section 8 (SSRF and redirects), Task Plan v3.1 L4a.
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import ipaddress
 import socket
 import ssl
+import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Protocol
-from urllib.parse import SplitResult, urljoin, urlsplit
+from urllib.parse import SplitResult, quote, urljoin, urlsplit
 
 USER_AGENT = "NDCJobsBot/1.0 (+https://nairobidevops.org/jobs)"
 REQUEST_HEADERS: Mapping[str, str] = {
@@ -56,6 +62,9 @@ DEADLINE_SECONDS = 15.0  # the whole fetch, redirects included
 MAX_BYTES = 1024 * 1024
 MAX_URL_LENGTH = 2000
 _CHUNK = 64 * 1024
+# Everything printable in ASCII is left alone, so an already-encoded URL is not
+# encoded twice; only non-ASCII characters are percent-encoded.
+_ASCII_PUNCTUATION = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
@@ -65,6 +74,7 @@ _TRANSLATED_NETWORKS = (
     ipaddress.ip_network("64:ff9b::/96"),  # NAT64 well-known prefix
     ipaddress.ip_network("64:ff9b:1::/48"),  # NAT64 local-use prefix
 )
+_GLOBAL_UNICAST_V6 = ipaddress.ip_network("2000::/3")
 # Cloud metadata endpoints. All are already non-global; listed so the reason is
 # explicit and a future change to ``is_global`` cannot open them.
 _METADATA_ADDRESSES = frozenset(
@@ -175,22 +185,27 @@ def check_address(address: str) -> IPAddress:
             raise UnsafeURLError("NAT64 addresses are not allowed")
     if ip in _METADATA_ADDRESSES:
         raise UnsafeURLError("cloud metadata addresses are not allowed")
-    if not ip.is_global or ip.is_multicast:
+    if not ip.is_global or ip.is_multicast or ip.is_reserved:
+        raise UnsafeURLError("the host resolves to a non-public address")
+    if isinstance(ip, ipaddress.IPv6Address) and ip not in _GLOBAL_UNICAST_V6:
+        # ``is_global`` only knows the special-purpose registry; space that IANA
+        # has not allocated for global unicast is not somewhere a job board lives.
         raise UnsafeURLError("the host resolves to a non-public address")
     return ip
 
 
-def _split(url: str) -> SplitResult:
+def _split(url: str) -> tuple[SplitResult, int | None]:
+    """Parse ``url`` into its parts and its explicit port, if it names one."""
     if len(url) > MAX_URL_LENGTH:
         raise UnsafeURLError("the URL is too long")
     if any(ord(char) <= 32 or ord(char) == 127 for char in url):
         raise UnsafeURLError("the URL contains whitespace or control characters")
     try:
         parts = urlsplit(url)
-        parts.port  # noqa: B018 - parsing the port raises ValueError when it is malformed
+        port = parts.port  # raises ValueError when the port is malformed
     except ValueError as exc:
         raise UnsafeURLError("the URL is malformed") from exc
-    return parts
+    return parts, port
 
 
 def validate(url: str, resolver: Resolver = system_resolver) -> Target:
@@ -200,7 +215,7 @@ def validate(url: str, resolver: Resolver = system_resolver) -> Target:
     pass ``check_address``: an attacker who controls the DNS answer could otherwise
     list one public and one private address and hope the private one is used.
     """
-    parts = _split(url)
+    parts, explicit_port = _split(url)
     scheme = parts.scheme.lower()
     if scheme not in DEFAULT_PORTS:
         raise UnsafeURLError("only http and https URLs are allowed")
@@ -213,7 +228,7 @@ def validate(url: str, resolver: Resolver = system_resolver) -> Target:
         host = host.encode("idna").decode("ascii")  # what goes in the Host header
     except UnicodeError as exc:
         raise UnsafeURLError("the host name is not valid") from exc
-    port = DEFAULT_PORTS[scheme] if parts.port is None else parts.port
+    port = DEFAULT_PORTS[scheme] if explicit_port is None else explicit_port
     if port != DEFAULT_PORTS[scheme]:
         raise UnsafeURLError("only port 80 for http and port 443 for https are allowed")
 
@@ -222,9 +237,10 @@ def validate(url: str, resolver: Resolver = system_resolver) -> Target:
         raise UnsafeURLError("the host did not resolve to any address")
     checked = [check_address(address) for address in addresses]
 
-    path = parts.path or "/"
+    # http.client sends the request line as ASCII, so encode anything that is not.
+    path = quote(parts.path or "/", safe=_ASCII_PUNCTUATION)
     if parts.query:
-        path = f"{path}?{parts.query}"
+        path = f"{path}?{quote(parts.query, safe=_ASCII_PUNCTUATION)}"
     netloc = f"[{host}]" if ":" in host else host
     return Target(scheme=scheme, host=netloc, ip=str(checked[0]), port=port, path=path)
 
@@ -232,27 +248,73 @@ def validate(url: str, resolver: Resolver = system_resolver) -> Target:
 # --- transport ---------------------------------------------------------------------
 
 
-class _PinnedHTTPConnection(http.client.HTTPConnection):
-    """Connects to ``pinned_ip`` whatever ``host`` would resolve to now."""
+def _remaining(deadline: float) -> float:
+    """Seconds left before ``deadline``. Raises once it has passed."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise FetchTimeoutError("the fetch passed its total deadline")
+    return left
 
-    def __init__(self, host: str, pinned_ip: str, port: int, timeout: float) -> None:
+
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    """Connects to ``pinned_ip`` whatever ``host`` would resolve to now.
+
+    ``deadline`` bounds the connection: a watchdog shuts the socket down when it
+    passes, which wakes any read that a slow server is holding open.
+    """
+
+    def __init__(
+        self, host: str, pinned_ip: str, port: int, timeout: float, deadline: float
+    ) -> None:
         super().__init__(host, port, timeout=timeout)
         self._pinned_ip = pinned_ip
+        self._deadline = deadline
+        self._raw: socket.socket | None = None
+        self._watchdog: threading.Timer | None = None
+
+    def _open_pinned(self) -> socket.socket:
+        left = _remaining(self._deadline)
+        timeout = left if self.timeout is None else min(self.timeout, left)
+        raw = socket.create_connection((self._pinned_ip, self.port), timeout)
+        self._raw = raw
+        self._watchdog = threading.Timer(left, self._expire)
+        self._watchdog.daemon = True
+        self._watchdog.start()
+        return raw
+
+    def _expire(self) -> None:
+        raw = self._raw
+        if raw is not None:
+            # OSError here means it is already closed: the request finished as the timer fired.
+            with contextlib.suppress(OSError):
+                raw.shutdown(socket.SHUT_RDWR)
 
     def connect(self) -> None:
-        self.sock = socket.create_connection((self._pinned_ip, self.port), self.timeout)
+        self.sock = self._open_pinned()
+
+    def close(self) -> None:
+        if self._watchdog is not None:
+            self._watchdog.cancel()
+            self._watchdog = None
+        self._raw = None
+        super().close()
 
 
-class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+class _PinnedHTTPSConnection(_PinnedHTTPConnection, http.client.HTTPSConnection):
     """As above, with the certificate verified against the original hostname."""
 
-    def __init__(self, host: str, pinned_ip: str, port: int, timeout: float) -> None:
+    def __init__(
+        self, host: str, pinned_ip: str, port: int, timeout: float, deadline: float
+    ) -> None:
         self._tls = ssl.create_default_context()  # verifies the chain and the hostname
-        super().__init__(host, port, timeout=timeout, context=self._tls)
+        http.client.HTTPSConnection.__init__(self, host, port, timeout=timeout, context=self._tls)
         self._pinned_ip = pinned_ip
+        self._deadline = deadline
+        self._raw = None
+        self._watchdog = None
 
     def connect(self) -> None:
-        raw = socket.create_connection((self._pinned_ip, self.port), self.timeout)
+        raw = self._open_pinned()
         self.sock = self._tls.wrap_socket(raw, server_hostname=self.host)
 
 
@@ -263,20 +325,26 @@ class PinnedTransport:
         self, method: str, target: Target, *, timeout: float, deadline: float, max_bytes: int
     ) -> RawResponse:
         host = target.host.strip("[]")
-        connection: http.client.HTTPConnection
+        connection: _PinnedHTTPConnection
         if target.scheme == "https":
-            connection = _PinnedHTTPSConnection(host, target.ip, target.port, timeout)
+            connection = _PinnedHTTPSConnection(host, target.ip, target.port, timeout, deadline)
         else:
-            connection = _PinnedHTTPConnection(host, target.ip, target.port, timeout)
+            connection = _PinnedHTTPConnection(host, target.ip, target.port, timeout, deadline)
         try:
             connection.request(method, target.path, headers=dict(REQUEST_HEADERS))
             response = connection.getresponse()
             body = b"" if method == "HEAD" else _read_capped(response, deadline, max_bytes)
             headers = {name.lower(): value for name, value in response.getheaders()}
+            _remaining(deadline)  # a response that arrived late is not returned
             return RawResponse(response.status, headers, body)
+        except FetchError:
+            raise
         except TimeoutError as exc:
             raise FetchTimeoutError("the server did not answer in time") from exc
         except (OSError, http.client.HTTPException) as exc:
+            if time.monotonic() >= deadline:
+                # The watchdog cut the connection; what the reader saw is a symptom.
+                raise FetchTimeoutError("the fetch passed its total deadline") from exc
             # ssl.SSLError (including a certificate that does not match) is an OSError.
             raise FetchFailedError(f"the request failed: {type(exc).__name__}") from exc
         finally:
@@ -290,15 +358,44 @@ def _read_capped(response: http.client.HTTPResponse, deadline: float, max_bytes:
     chunks: list[bytes] = []
     total = 0
     while True:
-        if time.monotonic() > deadline:
-            raise FetchTimeoutError("the fetch passed its total deadline")
-        chunk = response.read(_CHUNK)
+        _remaining(deadline)
+        # read1 returns after one receive, so the deadline is checked between them.
+        chunk = response.read1(_CHUNK)
         if not chunk:
             return b"".join(chunks)
         total += len(chunk)
         if total > max_bytes:
             raise ResponseTooLargeError(f"the response is larger than {max_bytes} bytes")
         chunks.append(chunk)
+
+
+def _resolve_within(resolver: Resolver, deadline: float) -> Resolver:
+    """Wrap ``resolver`` so a lookup that outlasts ``deadline`` raises a timeout.
+
+    The system resolver cannot be given a timeout, so the lookup runs in a daemon
+    thread that is abandoned if it does not answer in time.
+    """
+
+    def bounded(host: str, port: int) -> list[str]:
+        outcome: list[list[str] | BaseException] = []
+
+        def lookup() -> None:
+            try:
+                outcome.append(resolver(host, port))
+            except BaseException as exc:  # handed to the caller below
+                outcome.append(exc)
+
+        worker = threading.Thread(target=lookup, name="netsafe-resolve", daemon=True)
+        worker.start()
+        worker.join(_remaining(deadline))
+        if not outcome:
+            raise FetchTimeoutError("resolving the host passed the total deadline")
+        result = outcome[0]
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+    return bounded
 
 
 # --- the helper ---------------------------------------------------------------------
@@ -326,11 +423,12 @@ def safe_fetch(
     client = transport or PinnedTransport()
     deadline = time.monotonic() + deadline_seconds
 
+    bounded_resolver = _resolve_within(resolver, deadline)
+
     current = url
     for redirects in range(MAX_REDIRECTS + 1):
-        if time.monotonic() > deadline:
-            raise FetchTimeoutError("the fetch passed its total deadline")
-        target = validate(current, resolver)
+        _remaining(deadline)
+        target = validate(current, bounded_resolver)
         response = client.request(
             method, target, timeout=timeout, deadline=deadline, max_bytes=max_bytes
         )
@@ -341,5 +439,8 @@ def safe_fetch(
             return FetchResult(
                 target.url, response.status, response.headers, response.body, redirects
             )
-        current = urljoin(target.url, location)
+        try:
+            current = urljoin(target.url, location)
+        except ValueError as exc:
+            raise UnsafeURLError("the redirect location is malformed") from exc
     raise TooManyRedirectsError(f"more than {MAX_REDIRECTS} redirects")

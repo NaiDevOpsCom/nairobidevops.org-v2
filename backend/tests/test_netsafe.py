@@ -2,10 +2,12 @@
 
 import http.server
 import re
+import socket
 import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -211,6 +213,10 @@ def test_credentials_and_malformed_urls_are_refused(url: str) -> None:
         "2001:0:4136:e378:8000:63bf:3fff:fdd2",  # Teredo
         "64:ff9b::7f00:1",  # NAT64 wrapping 127.0.0.1
         "64:ff9b:1::a00:1",
+        "4000::1",  # outside 2000::/3: reserved by IETF, yet is_global says True
+        "e000::1",
+        "1::1",
+        "fec0::1",  # deprecated site-local
     ],
 )
 def test_non_global_addresses_are_refused(address: str) -> None:
@@ -365,22 +371,86 @@ def test_a_body_over_the_cap_is_refused_even_from_a_careless_transport() -> None
 
 
 def test_the_total_deadline_stops_a_slow_redirect_chain(monkeypatch: pytest.MonkeyPatch) -> None:
-    readings = [0.0, 1.0]  # the start and the first hop; every later reading is late
+    now = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
 
-    def clock() -> float:
-        return readings.pop(0) if readings else 100.0
+    class SlowTransport(FakeTransport):
+        def request(self, *args: Any, **kwargs: Any) -> RawResponse:
+            now[0] += 20.0  # each hop takes longer than the whole budget
+            return super().request(*args, **kwargs)
 
-    monkeypatch.setattr(time, "monotonic", clock)
     resolver = FakeResolver({"a.example": [PUBLIC]})
-    transport = FakeTransport({"http://a.example/": redirect("/slow")})
+    transport = SlowTransport({"http://a.example/": redirect("/slow")})
     with pytest.raises(FetchTimeoutError):
         safe_fetch("http://a.example/", resolver=resolver, transport=transport)
     assert len(transport.targets) == 1
 
 
-def test_a_name_that_does_not_resolve_is_a_fetch_error() -> None:
-    with pytest.raises(FetchFailedError):
-        netsafe.system_resolver("no such host.invalid", 80)
+def test_a_resolver_that_hangs_is_cut_off_at_the_deadline() -> None:
+    release = threading.Event()
+
+    def hanging(host: str, port: int) -> list[str]:
+        release.wait(10)
+        return [PUBLIC]
+
+    transport = FakeTransport()
+    started = time.monotonic()
+    try:
+        with pytest.raises(FetchTimeoutError, match="resolving"):
+            safe_fetch(
+                "http://a.example/", deadline_seconds=0.2, resolver=hanging, transport=transport
+            )
+    finally:
+        release.set()
+    assert time.monotonic() - started < 3
+    assert transport.targets == []
+
+
+def test_a_resolver_error_still_reaches_the_caller() -> None:
+    def failing(host: str, port: int) -> list[str]:
+        raise FetchFailedError("could not resolve the host")
+
+    with pytest.raises(FetchFailedError, match="could not resolve"):
+        safe_fetch("http://a.example/", resolver=failing, transport=FakeTransport())
+
+
+def test_a_name_that_does_not_resolve_is_a_fetch_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_such_name(*args: Any, **kwargs: Any) -> Any:
+        raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+
+    monkeypatch.setattr(socket, "getaddrinfo", no_such_name)
+    with pytest.raises(FetchFailedError, match="could not resolve"):
+        netsafe.system_resolver("missing.example", 80)
+
+
+def test_system_resolver_returns_every_address(monkeypatch: pytest.MonkeyPatch) -> None:
+    answer = [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC, 80)),
+        (socket.AF_INET6, socket.SOCK_STREAM, 6, "", (PUBLIC_V6, 80, 0, 0)),
+    ]
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kwargs: answer)
+    assert netsafe.system_resolver("a.example", 80) == [PUBLIC, PUBLIC_V6]
+
+
+def test_a_malformed_redirect_location_is_an_unsafe_url() -> None:
+    resolver = FakeResolver({"a.example": [PUBLIC]})
+    transport = FakeTransport({"http://a.example/": redirect("http://[::1/")})
+    with pytest.raises(UnsafeURLError):
+        safe_fetch("http://a.example/", resolver=resolver, transport=transport)
+    assert len(transport.targets) == 1
+
+
+def test_non_ascii_path_and_query_are_percent_encoded() -> None:
+    resolver = FakeResolver({"a.example": [PUBLIC]})
+    target = netsafe.validate("http://a.example/caf\u00e9/r\u00f4le?q=na\u00efve&x=a%20b", resolver)
+    assert target.path == "/caf%C3%A9/r%C3%B4le?q=na%C3%AFve&x=a%20b"
+    target.path.encode("ascii")  # what http.client needs
+
+
+def test_an_already_encoded_path_is_not_encoded_twice() -> None:
+    resolver = FakeResolver({"a.example": [PUBLIC]})
+    url = "http://a.example/a%2Fb/c;d=1?e=%C3%A9&f=[1]~!$'()*+,"
+    assert netsafe.validate(url, resolver).path == "/a%2Fb/c;d=1?e=%C3%A9&f=[1]~!$'()*+,"
 
 
 # --- the real transport, against a server on loopback --------------------------------------
@@ -398,6 +468,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif self.path == "/slow":
             time.sleep(1.0)
             body = b"late"
+        elif self.path == "/trickle-headers":
+            self.wfile.write(b"HTTP/1.0 200 OK\r\n")
+            for number in range(40):  # one header every 100 ms: each read is in time
+                self.wfile.write(f"X-Slow-{number}: 1\r\n".encode())
+                self.wfile.flush()
+                time.sleep(0.1)
+            return
+        elif self.path == "/trickle-body":
+            self.send_response(200)
+            self.end_headers()
+            for _ in range(40):
+                self.wfile.write(b"x")
+                self.wfile.flush()
+                time.sleep(0.1)
+            return
         elif self.path == "/redirect":
             self.send_response(302)
             self.send_header("Location", "/elsewhere")
@@ -482,6 +567,31 @@ def test_real_transport_times_out(server_port: int) -> None:
         real_request(server_port, "/slow", timeout=0.2)
 
 
+@pytest.mark.parametrize("path", ["/trickle-headers", "/trickle-body"])
+def test_real_transport_deadline_cuts_off_a_trickling_server(server_port: int, path: str) -> None:
+    # Every single read arrives inside the 2-second read timeout, so only the total
+    # deadline can stop this.
+    started = time.monotonic()
+    with pytest.raises(FetchTimeoutError):
+        real_request(server_port, path, timeout=2.0, deadline=started + 0.5)
+    assert time.monotonic() - started < 2.0
+
+
+def test_real_transport_refuses_to_start_after_the_deadline(server_port: int) -> None:
+    with pytest.raises(FetchTimeoutError):
+        real_request(server_port, "/page", deadline=time.monotonic() - 1)
+    assert Handler.seen == []
+
+
+def test_real_transport_head_is_bound_by_the_deadline(server_port: int) -> None:
+    started = time.monotonic()
+    with pytest.raises(FetchTimeoutError):
+        real_request(
+            server_port, "/trickle-headers", method="HEAD", timeout=2.0, deadline=started + 0.5
+        )
+    assert time.monotonic() - started < 2.0
+
+
 def test_real_transport_head_returns_no_body(server_port: int) -> None:
     response = real_request(server_port, "/page", method="HEAD")
     assert (response.status, response.body) == (200, b"")
@@ -495,11 +605,42 @@ def test_real_transport_reports_a_refused_connection() -> None:
         )
 
 
-def test_tls_connection_checks_the_certificate_against_the_hostname() -> None:
-    connection = netsafe._PinnedHTTPSConnection("jobs.example.org", PUBLIC, 443, 1.0)
+def test_tls_connection_checks_the_certificate_against_the_hostname(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection = netsafe._PinnedHTTPSConnection(
+        "jobs.example.org", PUBLIC, 443, 1.0, time.monotonic() + 5
+    )
     assert connection._tls.check_hostname is True
     assert connection._tls.verify_mode.name == "CERT_REQUIRED"
-    assert connection.host == "jobs.example.org"  # the server name sent in the handshake
+
+    # The handshake must name the original host while the socket goes to the pinned address.
+    dialled: list[tuple[str, int]] = []
+    wrapped: list[dict[str, Any]] = []
+
+    class StubSocket:
+        def shutdown(self, how: int) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    def fake_create_connection(address: tuple[str, int], timeout: float) -> StubSocket:
+        dialled.append(address)
+        return StubSocket()
+
+    def fake_wrap_socket(raw: Any, **kwargs: Any) -> Any:
+        wrapped.append(kwargs)
+        return raw
+
+    monkeypatch.setattr(socket, "create_connection", fake_create_connection)
+    monkeypatch.setattr(connection._tls, "wrap_socket", fake_wrap_socket)
+    try:
+        connection.connect()
+    finally:
+        connection.close()
+    assert dialled == [(PUBLIC, 443)]
+    assert wrapped == [{"server_hostname": "jobs.example.org"}]
 
 
 # --- nothing else fetches ------------------------------------------------------------------

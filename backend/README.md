@@ -128,7 +128,7 @@ MySQL 8 authentication.
 - Routes are written without `/job`. Generate URLs with `reverse()`, never hard-code `/job/...`.
 - Job-slug route goes last in `config/urls.py`. Reserved words: `api`, `out`, `health`, `static`, `sitemap.xml`.
 - Do not set `SECURE_PROXY_SSL_HEADER` until what Passenger forwards is confirmed on the host.
-- Fetch a URL that came from a feed or a form only with `apps.common.netsafe.safe_fetch`. No other module may open a network connection; a test enforces this.
+- Fetch a URL that came from a feed or a form only with `apps.common.netsafe.safe_fetch`. A test fails if any other module imports a network library; the one exception is `heartbeat.py`, which pings a dead-man URL from our own env file.
 
 ## Next steps (Task Plan v3.1)
 
@@ -144,9 +144,9 @@ On every hop it:
 2. resolves the hostname once and refuses unless every address returned is public (not loopback, private, link-local, multicast, reserved, IPv4-mapped, tunnelled, NAT64 or a cloud metadata address);
 3. connects to that exact address with the original `Host` header and TLS server name, so a second DNS answer is never used;
 4. follows redirects itself, at most 3, repeating the checks each time;
-5. applies a 5-second connect and read timeout, a 15-second total deadline and a 1 MiB size cap, and sends no cookies and a fixed user agent.
+5. applies a 5-second connect and read timeout, a 1 MiB size cap and a 15-second total deadline that covers name resolution, connecting, the TLS handshake, headers and body, however slowly a server sends; and sends no cookies and a fixed user agent.
 
-It raises a `FetchError` subclass when it cannot fetch safely, and returns 4xx and 5xx answers for the caller to judge. It uses only the standard library, so it adds no dependency. In tests, pass `resolver=` and `transport=` fakes: no test may touch the network.
+It raises a `FetchError` subclass when it cannot fetch safely, and returns 4xx and 5xx answers for the caller to judge. It uses only the standard library, so it adds no dependency. Code that calls `safe_fetch` passes `resolver=` and `transport=` fakes in its tests. The only sockets the suite opens are in `test_netsafe.py`, which runs the real transport against a server it starts on loopback; nothing leaves the machine and no name is looked up.
 
 ## Models and migrations (L4)
 
