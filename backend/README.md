@@ -282,3 +282,34 @@ classified by their keywords (only director, VP and chief titles are blocked).
 `junior`, `senior`, `lead`, or `unspecified` (never `mid`). L09 ingestion must populate it for real
 jobs. The temporary stub API also derives it with `classify_experience` so local filtering
 (`?experience=...`) matches the production shape.
+
+## Email outbox (L14C)
+
+Django never sends mail inline. Code that needs to send an email calls
+`apps.notify.outbox.enqueue(...)` inside the transaction that stores the thing the
+email is about; cron runs `send_outbox` every 10 minutes to deliver it.
+
+```bash
+.venv/bin/python manage.py send_outbox            # at most 50 rows
+.venv/bin/python manage.py send_outbox --limit 10
+```
+
+- **No duplicates from retried requests.** `enqueue` takes an `idempotency_key`
+  (for example `submission_confirm:<id>`); a repeated key returns the existing row.
+- **Retries.** A failed send waits 10 min, 30 min, 2 h, 6 h, then 24 h. The sixth
+  failed attempt marks the row `dead`.
+- **Permanent rejections.** A recipient the server refuses with a 5xx code, a
+  missing or malformed address, or a header that cannot be sent goes straight to
+  `dead`. Connection, login, sender and throttling errors are retried, so an
+  outage or a bad credential never kills the queue.
+- **Dead rows alert.** Each one logs at `CRITICAL` on the `outbox` logger, and the
+  run exits non-zero after finishing the batch, so the dead-man check
+  (`HC_URL_SEND_OUTBOX`) receives `/fail`.
+- **Concurrent senders.** Each row is locked (`SELECT ... FOR UPDATE SKIP LOCKED`)
+  while it is sent and marked in the same transaction. Delivery is at-least-once:
+  a crash after the server accepted a message but before the commit sends it again.
+- **Privacy.** The recipient address is removed from stored error text and never logged.
+
+Local settings print mail to the terminal. Staging and production set the
+`EMAIL_*` variables in `.env.example` for Amazon SES SMTP. Tests pass a fake
+`Mailer`; nothing in the suite opens a mail connection.
