@@ -42,6 +42,8 @@ export default defineConfig(({ mode }) => {
   const isHardenedMode = ["production", "staging"].includes(mode);
   const hasBranchInfo = !!branch;
   const isHardened = isHardenedMode && (!hasBranchInfo || isHardenedBranch);
+  // Local backend target; tests override this to use an ephemeral upstream port.
+  const backendTarget = process.env.VITE_BACKEND_TARGET?.trim() || "http://127.0.0.1:8000";
 
   return {
     plugins: [tailwindcss(), react(), sitemapPlugin(isHardened)],
@@ -105,7 +107,7 @@ export default defineConfig(({ mode }) => {
         // Django sees paths WITHOUT /job (as Passenger does on the server); the
         // backend's FORCE_SCRIPT_NAME=/job puts the prefix back on URLs it generates.
         "^/job(/|$)": {
-          target: "http://127.0.0.1:8000",
+          target: backendTarget,
           changeOrigin: false,
           secure: false,
           rewrite: (path) => path.replace(/^\/job/, ""),

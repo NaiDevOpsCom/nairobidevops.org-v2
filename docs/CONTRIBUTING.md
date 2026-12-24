@@ -180,7 +180,7 @@ cd frontend && npm run check
 
 ### Backend
 
-The `backend/` directory contains the Django jobs service (Task Plan v3.1 L1–L6).
+The `backend/` directory contains the Django jobs service (`docs/task-plan.md` L1–L6).
 See [`backend/README.md`](../backend/README.md) for setup, models, and rules.
 
 - **Ruff**: `make lint` from `backend/` checks lint and formatting.

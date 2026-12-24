@@ -27,3 +27,22 @@ def test_urlconf_itself_has_no_prefix() -> None:
 
     assert Client().get("/health").status_code in {200, 503}
     assert Client().get("/job/health").status_code == 404
+
+
+def test_dev_static_route_serves_admin_css() -> None:
+    """Local dev serves /static/... (from /job/static/...) like Apache on the server."""
+    from django.test import Client, override_settings
+
+    with override_settings(DEBUG=True):
+        response = Client().get("/static/admin/css/base.css")
+    assert response.status_code == 200
+    assert response["Content-Type"].startswith("text/css")
+
+
+def test_static_route_is_off_with_debug_false() -> None:
+    """In production Apache serves /job/static/*; Django never does."""
+    from django.test import Client, override_settings
+
+    with override_settings(DEBUG=False):
+        response = Client().get("/static/admin/css/base.css")
+    assert response.status_code == 404

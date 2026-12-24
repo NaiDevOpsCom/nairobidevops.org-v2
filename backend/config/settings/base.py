@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Any
 
 from config.bootstrap import BASE_DIR, bootstrap
@@ -41,6 +42,47 @@ RELEASE = env_str("RELEASE", "local")
 # TEMPORARY (L11/L12): the seed-data job API is a development aid. It is on in
 # local settings only; staging and production must opt in explicitly.
 JOBS_API_STUB_ENABLED = env_bool("JOBS_API_STUB_ENABLED", False)
+
+# Rate limiting (System Design section 8, apps.common.ratelimit). The master secret
+# keys the daily HMAC of client addresses; it lives in the env file only.
+RATELIMIT_MASTER_SECRET = env_str("RATELIMIT_MASTER_SECRET")
+
+# Rule name (also the stored scope) -> (limit, window in seconds). A window must
+# divide a day evenly. Admin login rules count failures only.
+RATE_LIMITS: dict[str, tuple[int, int]] = {
+    "submit_hour": (3, 60 * 60),
+    "submit_day": (10, 24 * 60 * 60),
+    "submit_confirm": (10, 60 * 60),
+    "admin_login_ip": (5, 15 * 60),
+    "admin_login_user": (5, 15 * 60),
+}
+
+# Cloudflare's published ranges (https://www.cloudflare.com/ips/, checked 2026-12-23).
+# CF-Connecting-IP is trusted only when the peer address is inside one of these.
+CLOUDFLARE_IP_RANGES: tuple[str, ...] = (
+    "173.245.48.0/20",
+    "103.21.244.0/22",
+    "103.22.200.0/22",
+    "103.31.4.0/22",
+    "141.101.64.0/18",
+    "108.162.192.0/18",
+    "190.93.240.0/20",
+    "188.114.96.0/20",
+    "197.234.240.0/22",
+    "198.41.128.0/17",
+    "162.158.0.0/15",
+    "104.16.0.0/13",
+    "104.24.0.0/14",
+    "172.64.0.0/13",
+    "131.0.72.0/22",
+    "2400:cb00::/32",
+    "2606:4700::/32",
+    "2803:f800::/32",
+    "2405:b500::/32",
+    "2405:8100::/32",
+    "2a06:98c0::/29",
+    "2c0f:f248::/32",
+)
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -102,6 +144,34 @@ DATABASES: dict[str, dict[str, Any]] = {
         },
     }
 }
+
+# Shared file cache (System Design section 9). One directory for all Passenger
+# workers, outside the web root and outside the release directory, so it survives a
+# deploy. Django creates it with mode 700; `manage.py check` fails if it is wider.
+# Server: ~/jobsboard-cache/<env>/. Local: backend/.cache/local/ (gitignored).
+CACHE_DIR = Path(
+    env_str("CACHE_DIR")
+    or (
+        BASE_DIR / ".cache" / "local"
+        if DJANGO_ENV == "local"
+        else Path.home() / "jobsboard-cache" / DJANGO_ENV
+    )
+)
+
+CACHES: dict[str, dict[str, Any]] = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
+        "LOCATION": str(CACHE_DIR),
+        "TIMEOUT": 600,
+        # One file (one inode) per entry. When full, a third of the entries are
+        # culled at random, which bounds disk and inode use on the shared host.
+        "OPTIONS": {"MAX_ENTRIES": 5000, "CULL_FREQUENCY": 3},
+    }
+}
+
+# Server-side lifetimes in seconds, by kind of content. Invalidation is the version
+# bump in apps.common.cachekeys, never per-key deletion.
+CACHE_TTL: dict[str, int] = {"job_page": 600, "listing": 60, "stats": 300}
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
