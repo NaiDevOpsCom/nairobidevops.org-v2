@@ -175,8 +175,8 @@ PRODUCT_AND_QA: list[tuple[str, str]] = [
 UNCATEGORISED: list[tuple[str, str]] = [
     ("", U),
     ("   ", U),
-    ("Network Engineer", U),
-    ("Systems Engineer", U),
+    ("Network Engineer", U),  # legacy PHP said Sysadmin; still too ambiguous for v2
+    ("Systems Engineer", U),  # legacy PHP said Sysadmin; still too ambiguous for v2
     ("Solutions Engineer", U),
     ("Engineering Manager", U),
     ("Customer Success Engineer", U),
@@ -195,6 +195,60 @@ UNCATEGORISED: list[tuple[str, str]] = [
     ("HR Generalist", U),
 ]
 
+# Titles handled specially by the legacy PHP ``mapRoleType()`` (recovered from
+# git history: 8a454ad:backend/helpers.php and
+# 8a454ad:backend/tests/Helpers/HelpersTest.php). Expectations follow the v2 PRD
+# taxonomy, not the old PHP return strings: e.g. "Kubernetes Engineer" is now
+# Platform Engineering, "Senior Web Developer" is Frontend Engineer, and generic
+# "Staff Engineer" / "Network Engineer" stay Uncategorised. Every title is here
+# BEFORE the matching rule change so a regression can never come back.
+LEGACY_PHP_PORT: list[tuple[str, str]] = [
+    # Old hard-block cases (isNonTechRole / mapRoleType regression guards).
+    # Titles already present in other groups (e.g. WordPress Developer,
+    # Technical Recruiter, DevSecOps Engineer) are not repeated here.
+    ("EIT - Civil - Anchorage, AK", U),
+    ("Licensed Civil Engineer - Site Design", U),
+    ("Electrical Engineer - Tonawanda, NY", U),
+    ("Senior Mechanical Engineer", U),
+    ("Process Engineer", U),
+    ("Sales Engineer (Remote, US Based)", U),
+    ("Director of Strategic Accounts", U),
+    ("Senior Account Manager", U),
+    ("Relationship Manager", U),
+    ("Partnerships Manager", U),
+    ("Solutions Consultant", U),
+    ("Customer Success Manager", U),
+    ("Customer Support Specialist", U),
+    ("Oracle Cloud Finance Manager", U),
+    ("SAP Finance Consultant", U),
+    ("Freelance Web Designer", U),
+    ("Senior Graphic Designer", U),
+    ("AI Research Engineer", U),
+    ("Research Scientist, NLP", U),
+    ("Senior Shopify Web Developer", U),
+    ("Senior React Native Developer", U),
+    ("Project Manager", U),
+    ("Operations Specialist", U),
+    ("Staff Engineer", U),  # legacy: Cloud Architect; too generic for v2
+    # Old positive buckets, mapped to the current role names
+    ("Cloud Security Architect", "Security"),
+    ("Ethical Hacker", "Security"),
+    ("Solutions Architect", "Cloud Architect"),
+    ("Cloud Consultant", "Cloud Architect"),
+    ("Developer Experience Engineer", "Platform Engineering"),
+    ("Developer Productivity Engineer", "Platform Engineering"),
+    ("Devex Engineer", "Platform Engineering"),
+    ("Internal Tools Engineer", "Platform Engineering"),
+    ("Java/DevOps Senior Pipelines CI/CD y Docker", "DevOps Engineer"),
+    ("React Engineer", "Frontend Engineer"),
+    ("Senior Web Developer", "Frontend Engineer"),  # legacy: Backend Engineer
+]
+
+# Real titles hand-reviewed after the first live Remotive / We Work Remotely
+# syncs (L05B / FR-K6). Populated as the review completes; each entry needs a
+# reviewed human label, not a classifier output.
+REVIEWED_REAL_TITLES: list[tuple[str, str]] = []
+
 ALL: list[tuple[str, str]] = [
     *REGRESSIONS,
     *ORACLE_IS_NOT_ALWAYS_FINANCE,
@@ -204,6 +258,8 @@ ALL: list[tuple[str, str]] = [
     *DATA_AI,
     *PRODUCT_AND_QA,
     *UNCATEGORISED,
+    *LEGACY_PHP_PORT,
+    *REVIEWED_REAL_TITLES,
 ]
 
 # ── Experience (title-only) ───────────────────────────────────────────────────

@@ -121,7 +121,7 @@ BLOCK_RULES: list[tuple[str, re.Pattern[str]]] = [
         "non_software_engineering",
         _rx(
             r"(civil|electrical|mechanical|chemical|structural|mining|petroleum|geotechnical"
-            r"|biomedical|hvac|marine|aerospace|automotive|manufacturing|industrial) "
+            r"|biomedical|hvac|marine|aerospace|automotive|manufacturing|industrial|process) "
             r"(engineer|engineering|technician|designer|drafter|supervisor)",
         ),
     ),
@@ -133,6 +133,9 @@ BLOCK_RULES: list[tuple[str, re.Pattern[str]]] = [
             r"business development",
             r"account(s)? (executive|manager|director|representative|rep|associate|lead)",
             r"(technical|key|strategic|enterprise|customer) account\w*",
+            r"relationship manager",
+            r"partnerships",
+            r"solutions? consultant",
             r"account",
             r"bdr",
             r"revenue",
@@ -244,9 +247,10 @@ BLOCK_RULES: list[tuple[str, re.Pattern[str]]] = [
             r"warehouse",
             r"cashier",
             r"receptionist",
-            r"customer (service|success|support) (representative|rep|agent|associate)",
+            r"customer (service|success|support)",
             r"virtual assistant",
             r"administrative assistant",
+            r"project manager",
             r"data entry",
             r"translator",
         ),
@@ -271,6 +275,7 @@ ROLE_RULES: list[tuple[str, Track, str, re.Pattern[str]]] = [
             r"(cyber ?security|information security|appsec|infosec)",
             r"pen ?test\w*",
             r"penetration test\w*",
+            r"ethical hacker\w*",
             r"(red|blue|purple) team\w*",
             r"offensive security",
             r"(detection|incident response|threat|vulnerability|malware) "
@@ -340,6 +345,12 @@ ROLE_RULES: list[tuple[str, Track, str, re.Pattern[str]]] = [
         _rx(
             r"platform (engineer|engineering|architect|developer)",
             r"(kubernetes|k8s|openshift) (engineer|administrator|admin|developer|specialist)",
+            # Legacy PHP mapped DevEx / internal-tools roles to Platform Engineering.
+            r"developer experience",
+            r"developer productivity",
+            r"devex engineer",
+            r"internal tools engineer",
+            r"internal developer platform",
         ),
     ),
     (
@@ -348,7 +359,8 @@ ROLE_RULES: list[tuple[str, Track, str, re.Pattern[str]]] = [
         "Cloud Architect",
         _rx(
             r"(cloud|aws|azure|gcp|google cloud|infrastructure) (solutions? )?architect",
-            r"(cloud |aws |azure |gcp )solutions? architect",
+            r"solutions? architect",
+            r"(cloud|aws|azure|gcp) consultant",
         ),
     ),
     (
