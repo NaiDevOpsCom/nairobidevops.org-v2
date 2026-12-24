@@ -464,6 +464,7 @@ def jobs(request: HttpRequest) -> JsonResponse:
         matched = [j for j in matched if j["posted_at"] >= cutoff]
 
     if sort == "relevance" and q:
+
         def relevance(job: dict[str, Any]) -> int:
             score = 0
             if q in job["title"].lower():

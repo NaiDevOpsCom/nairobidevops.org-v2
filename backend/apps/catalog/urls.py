@@ -7,6 +7,7 @@ from . import stub_api, views
 urlpatterns = [
     path("", RedirectView.as_view(url="/jobs", permanent=False)),  # /job/ -> /jobs (React)
     path("health", views.health, name="health"),
+    path("health/freshness", views.freshness, name="health-freshness"),
 ]
 
 # TEMPORARY stubs, replaced in L11/L12 (see stub_api.py). Local development has

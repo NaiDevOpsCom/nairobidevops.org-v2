@@ -89,8 +89,7 @@ _LEAD = re.compile(
     r"tech lead" + _LEAD_NOT_SENIOR + r"|"
     r"technical lead" + _LEAD_NOT_SENIOR + r"|"
     r"engineering lead" + _LEAD_NOT_SENIOR + r"|"
-    r"lead" + _LEAD_NOT_SENIOR +
-    r")(?![a-z0-9])"
+    r"lead" + _LEAD_NOT_SENIOR + r")(?![a-z0-9])"
 )
 _SENIOR = _rx(r"senior", r"sr", r"staff", r"principal")
 _JUNIOR = _rx(r"junior", r"jr", r"intern", r"graduate", r"entry", r"associate")
