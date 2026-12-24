@@ -186,6 +186,24 @@ class Job(models.Model):
         super().save(*args, **kwargs)  # type: ignore[arg-type]
 
 
+class PendingJob(Job):
+    """Admin queue: jobs waiting for a decision. Same table as ``Job``."""
+
+    class Meta:
+        proxy = True
+        verbose_name = "pending job"
+        verbose_name_plural = "pending review"
+
+
+class UncategorisedJob(Job):
+    """Admin list: open jobs whose title no classifier rule recognised. Same table."""
+
+    class Meta:
+        proxy = True
+        verbose_name = "uncategorised title"
+        verbose_name_plural = "uncategorised titles"
+
+
 class Posting(models.Model):
     """One listing of a job on one source. Several postings can attach to one job."""
 
