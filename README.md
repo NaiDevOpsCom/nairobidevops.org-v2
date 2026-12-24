@@ -2,7 +2,7 @@
 
 A modern, responsive web application for the Nairobi DevOps Community. Built with React, TypeScript, Vite, and Tailwind CSS, with a Django jobs backend in `backend/`.
 
-> **Backend status:** `backend/` contains the Django jobs backend scaffold (Task Plan v3.1 steps L1–L6): settings, `/job` mount parity, models and migrations, the role classifier, and eligibility rules. Collectors, the ingest pipeline, the real public API, and the job pages are not implemented yet (L4a and L7 onwards). The public jobs endpoints are a temporary local-only stub serving fixed seed data.
+> **Backend status:** `backend/` contains the Django jobs backend scaffold (`docs/task-plan.md` steps L1–L6): settings, `/job` mount parity, models and migrations, the role classifier, and eligibility rules. Collectors, the ingest pipeline, the real public API, and the job pages are not implemented yet (L4a and L7 onwards). The public jobs endpoints are a temporary local-only stub serving fixed seed data.
 
 ---
 
@@ -63,7 +63,7 @@ Key directories:
 
 The `backend/` directory contains the Django jobs backend scaffold. See [`backend/README.md`](./backend/README.md) for the full setup, architecture, model, and quality-gate details.
 
-- **Product reference**: [`docs/ndc-jobs-prd-v5_0.md`](./docs/ndc-jobs-prd-v5_0.md) (PRD v5.0, supersedes v4.1) and [`docs/jobs-api-contract.md`](./docs/jobs-api-contract.md) define the jobs-board product behaviour and API contract.
+- **Product reference**: [`docs/ndc-job-prd.md`](./docs/ndc-job-prd.md) and [`docs/jobs-api-contract.md`](./docs/jobs-api-contract.md) define the jobs-board product behaviour and API contract.
 
 - **Stack**: Python 3.12, Django 5.2, MySQL 8.0 (`utf8mb4`, strict mode), PyMySQL
 - **Implemented**: settings for `local`/`staging`/`production`, `/job` mount parity, models and migrations, role classifier, eligibility rules, `MonitoredCommand` utilities, `/job/health` endpoint

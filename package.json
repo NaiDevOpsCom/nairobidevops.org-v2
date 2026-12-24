@@ -6,7 +6,7 @@
     "check:lint": "npm --prefix frontend run lint",
     "check:types": "npm --prefix frontend run typecheck",
     "check:format": "npm --prefix frontend run format:check",
-    "check:repo": "node frontend/node_modules/prettier/bin/prettier.cjs --config frontend/.prettierrc --ignore-path .prettierignore --ignore-unknown --check package.json .prettierignore .github/workflows/actionlint.yml .github/workflows/project-checks.yml",
+    "check:repo": "node frontend/node_modules/prettier/bin/prettier.cjs --config frontend/.prettierrc --ignore-path .prettierignore --ignore-unknown --check package.json .prettierignore .github/workflows/actionlint.yml .github/workflows/project-checks.yml .github/workflows/backend-ci.yml",
     "update:node-engine": "node scripts/check-node-engine.js",
     "test:node-engine": "node --test scripts/check-node-engine.test.mjs",
     "test:root": "node --test scripts/*.test.mjs",
