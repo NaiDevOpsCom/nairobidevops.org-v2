@@ -240,3 +240,16 @@ describe("FilterPanel selects", () => {
     expect(sheetIds).toEqual(["sheet-experience", "sheet-posted-within"]);
   });
 });
+
+describe("FilterPanel accessibility", () => {
+  it("reads a facet count with its unit instead of a bare number", async () => {
+    const { container } = await renderPanel({
+      facets: { track: { core: 7, security: 1 } },
+    });
+    const row = (label: string) =>
+      [...container.querySelectorAll("label")].find((l) => (l.textContent ?? "").includes(label));
+
+    expect(row("Core (DevOps, SRE, Cloud)")?.querySelector(".sr-only")?.textContent).toBe(" roles");
+    expect(row("Security")?.querySelector(".sr-only")?.textContent).toBe(" role");
+  });
+});

@@ -70,7 +70,11 @@ function CheckGroup<T extends string>({
               />
               <span className="flex-1">{label}</span>
               {counts?.[value] !== undefined && (
-                <span className="text-xs text-muted-foreground">{counts[value]}</span>
+                <span className="text-xs text-muted-foreground">
+                  {counts[value]}
+                  {/* A bare number after the label means nothing when read aloud. */}
+                  <span className="sr-only">{counts[value] === 1 ? " role" : " roles"}</span>
+                </span>
               )}
               {hintId && (
                 <span id={hintId} className="sr-only">
