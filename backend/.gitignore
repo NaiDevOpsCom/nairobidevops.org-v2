@@ -17,4 +17,5 @@ __pycache__/
 
 # Django
 staticfiles/
+.cache/
 db.sqlite3

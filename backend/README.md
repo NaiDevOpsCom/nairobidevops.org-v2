@@ -171,6 +171,19 @@ L4 models and migrations (plus `email_outbox`, `rate_limit_hit`, and the CI chec
 - **Retention:** `purge_expired()` deletes rows older than 24 hours in batches of 500. **Nothing schedules it yet:** the `purge_old` command (L14B) will call it.
 - **Not wired in yet:** no view uses the limiter until the submission API (L16B) and the admin login (L13C) land.
 
+## Shared file cache (L4a)
+
+Django's file-based cache, in one directory shared by every Passenger worker. Process memory would be per worker and empty after each cold start.
+
+- **Where:** `CACHE_DIR`. Defaults to `backend/.cache/local/` locally and `~/jobsboard-cache/<env>/` on the server, outside the web root and the release directory. Django creates it with mode 700, and `manage.py check` fails (`common.E001`) if an existing directory has any other mode.
+- **Keys:** `apps/common/cachekeys.py`. `job_page_key(slug)`, `listing_key(request.GET)` and `stats_key()` return `ndc:<version>:<namespace>:<digest>`.
+- **Invalidation:** `bump_version()` replaces the global version, so every earlier entry stops being found. Nothing is deleted key by key. Saving or deleting a `Job` through the ORM bumps it after the transaction commits, once per transaction (`apps/catalog/signals.py`), which covers admin edits.
+- **Listing keys:** `listing_key` ignores parameter order, the order of values in a comma-separated filter, unknown parameters, empty values and the defaults for `sort`, `page` and `per_page`. It does not validate: the API must answer an invalid request with its 400 before any cache lookup, and pass clamped values as their effective value. Keep `LISTING_*` in `cachekeys.py` in step with the API's parameters.
+- **Lifetimes:** `CACHE_TTL` in settings: job page 600 s, listing 60 s, stats 300 s.
+- **What may be cached:** only what `cachekeys.is_cacheable(request, response)` accepts. A response that sets a cookie is never cached.
+- **Disk and inodes:** one file per entry, capped by `MAX_ENTRIES` (5000). `cachekeys.cache_usage()` reports entries and bytes for `rollup_stats` (L14B).
+- **Not wired in yet:** no view reads or writes the cache until response caching lands (L11B).
+
 ## Models and migrations (L4)
 
 | App | Models |

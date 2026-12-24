@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Any
 
 from config.bootstrap import BASE_DIR, bootstrap
@@ -143,6 +144,34 @@ DATABASES: dict[str, dict[str, Any]] = {
         },
     }
 }
+
+# Shared file cache (System Design section 9). One directory for all Passenger
+# workers, outside the web root and outside the release directory, so it survives a
+# deploy. Django creates it with mode 700; `manage.py check` fails if it is wider.
+# Server: ~/jobsboard-cache/<env>/. Local: backend/.cache/local/ (gitignored).
+CACHE_DIR = Path(
+    env_str("CACHE_DIR")
+    or (
+        BASE_DIR / ".cache" / "local"
+        if DJANGO_ENV == "local"
+        else Path.home() / "jobsboard-cache" / DJANGO_ENV
+    )
+)
+
+CACHES: dict[str, dict[str, Any]] = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
+        "LOCATION": str(CACHE_DIR),
+        "TIMEOUT": 600,
+        # One file (one inode) per entry. When full, a third of the entries are
+        # culled at random, which bounds disk and inode use on the shared host.
+        "OPTIONS": {"MAX_ENTRIES": 5000, "CULL_FREQUENCY": 3},
+    }
+}
+
+# Server-side lifetimes in seconds, by kind of content. Invalidation is the version
+# bump in apps.common.cachekeys, never per-key deletion.
+CACHE_TTL: dict[str, int] = {"job_page": 600, "listing": 60, "stats": 300}
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
