@@ -1,8 +1,11 @@
 # NDC Jobs Backend (Django)
 
 Task Plan v3.1 steps **L1 to L6**: settings, mount parity, models and migrations, the role
+classifier and the eligibility rules, plus the rate limiter from L4a. Collectors, pipeline, the
+real API and pages are not here yet (the rest of L4a, and L7 onwards). Source of truth: System Design v2.1, Task Plan v3.1.
+Task Plan steps **L1 to L6**: settings, mount parity, models and migrations, the role
 classifier and the eligibility rules. Collectors, pipeline, the real API and pages are not here
-yet (L4a and L7 onwards). Source of truth: System Design v2.1, Task Plan v3.1.
+yet (L4a and L7 onwards). Source of truth: `docs/system-design.md`, `docs/task-plan.md`.
 
 ## What is in the scaffold
 
@@ -76,14 +79,18 @@ In `frontend/vite.config.ts`, inside `server`:
 ```ts
 server: {
   proxy: {
-    "/job": {
+    // Regex key mirrors Apache's ^/?job(/|$) rule: "/jobs" stays React.
+    "^/job(/|$)": {
       target: "http://127.0.0.1:8000",
-      changeOrigin: true,
+      changeOrigin: false,
       rewrite: (path) => path.replace(/^\/job/, ""),
     },
   },
 },
 ```
+
+A plain `"/job"` key would also capture `/jobs`, the React listing. See `docs/task-plan.md` L3
+and `docs/system-design.md` section 3.
 
 Then run the frontend as usual and check **through the proxy**:
 
@@ -98,20 +105,39 @@ If the admin loads but its CSS or login redirect points at `/static/` or `/admin
 ## Quality gates
 
 ```bash
-make gate        # ruff, ruff format --check, mypy, pytest, manage.py check, pip check, pip-audit
+make gate        # everything below, in this order
 ```
+
+| Target | Runs |
+|---|---|
+| `make lint` | `ruff check`, `ruff format --check` |
+| `make typecheck` | `mypy` (strict) |
+| `make check-migrations` | `makemigrations --check --dry-run`, `scripts/check_migrations.py` |
+| `make test` | `pytest` on MySQL |
+| `make check-deps` | `pip check`, `pip-audit` |
+| `make check` | `manage.py check` |
+| `make check-deploy` | `manage.py check --deploy` with production settings (`scripts/check_deploy.py`) |
+
+CI (`.github/workflows/backend-ci.yml`) runs the same targets, one step each, against a MySQL 8.0
+service. It runs for pull requests into `main`, `pre-staging` or `feat/jobpage01`, and for pushes to
+`pre-staging` or `main`, when the change touches `backend/`, `tools/github-issues/` or the workflow
+file. On a pull request that touches none of those, the "Backend checks" job is skipped and reports
+as passed, so it is safe to make it a required check. A check that passes locally and fails there is a defect in the gate: add new checks
+as a Makefile target first, then to `gate` and to the workflow. CI also runs `make test-tools`
+(the `tools/github-issues` tests, which validate the plan files).
 
 The full suite needs MySQL 8: the model and FULLTEXT tests create `test_ndc_jobs_local`.
 Set the `DB_*` variables before `make test` and make sure the test user may create
 that database. Only the health check stubs the DB.
 
-Production-settings check (needs a secret key):
+Production-settings deploy check (run by `make check-deploy`, so by `make gate` and CI, via `scripts/check_deploy.py`):
 
 ```bash
-DJANGO_ENV=production DJANGO_SECRET_KEY=x ALLOWED_HOSTS=nairobidevops.org FORCE_SCRIPT_NAME=/job .venv/bin/python manage.py check --deploy
+DJANGO_ENV=production DJANGO_SECRET_KEY=x RATELIMIT_MASTER_SECRET=x ALLOWED_HOSTS=nairobidevops.org FORCE_SCRIPT_NAME=/job .venv/bin/python manage.py check --deploy
+.venv/bin/python scripts/check_deploy.py
 ```
 
-Three warnings are expected and deliberate until they are staged in: `W005` (HSTS subdomains), `W021` (HSTS preload), `W008` (SSL redirect, off until we confirm what Passenger forwards). A placeholder secret key also raises `W009`; use a real key to see the true warning set. Anything else is a defect.
+It runs Django's deploy checks with production settings and fails on anything outside the allowlist. Three warnings are expected and deliberate until they are staged in: `W005` (HSTS subdomains), `W021` (HSTS preload), `W008` (SSL redirect, off until we confirm what Passenger forwards). When `DJANGO_SECRET_KEY` is absent or blank in the environment and env file, the script generates a short runtime fallback key, so `W009` is expected only in that case; set a real key to see the true production warning set. A weak configured key fails the check. Anything else is a defect.
 
 ## Changing dependencies
 
@@ -128,10 +154,35 @@ MySQL 8 authentication.
 - Routes are written without `/job`. Generate URLs with `reverse()`, never hard-code `/job/...`.
 - Job-slug route goes last in `config/urls.py`. Reserved words: `api`, `out`, `health`, `static`, `sitemap.xml`.
 - Do not set `SECURE_PROXY_SSL_HEADER` until what Passenger forwards is confirmed on the host.
+- Rate-limit a view with `@rate_limited("<rule>")` from `apps.common.ratelimit`; rules live in `RATE_LIMITS`. Get the client address from `ratelimit.client_ip(request)` only, and never store or log it.
 
-## Next steps (Task Plan v3.1)
+## Next steps (docs/task-plan.md)
 
-L4 models and migrations (plus `email_outbox`, `rate_limit_hit`, and the CI check rejecting column drops or renames), then L4a common utilities (`ratelimit`, `safe_fetch`), L5 classifier.
+L4 models and migrations (plus `email_outbox`, `rate_limit_hit`, and the CI check rejecting column drops or renames), then L4a common utilities (`ratelimit` is done; `safe_fetch` and the cache helpers remain), L5 classifier.
+
+## Rate limiting (L4a)
+
+`apps/common/ratelimit.py` keeps counters in MySQL (`RateLimitHit`), because Passenger workers share no memory and there is no Redis.
+
+- **Key:** `HMAC-SHA256(daily_key, client)` with `daily_key = HMAC-SHA256(RATELIMIT_MASTER_SECRET, utc_date)`. Stored values cannot be reversed to an address, and one day's values cannot be linked to the next. `RATELIMIT_MASTER_SECRET` is required in staging and production.
+- **Client address:** `REMOTE_ADDR`. `CF-Connecting-IP` is read only when the peer is inside `CLOUDFLARE_IP_RANGES`. IPv6 clients are limited per /64.
+- **Rules** (`RATE_LIMITS`, name -> limit and window): `submit_hour` 3 per hour, `submit_day` 10 per day, `submit_confirm` 10 per hour, `admin_login_ip` and `admin_login_user` 5 failures per 15 minutes. Windows are fixed, aligned to UTC, and must divide a day evenly.
+- **Views:** `@rate_limited("submit_hour", "submit_day")` answers 429 with `Retry-After`. For limits that count failures only (admin login), call `hit()` before the attempt and `release()` after a success, so concurrent attempts cannot exceed the limit. `check()` only reads the budget; `reset()` clears a block.
+- **Retention:** `purge_expired()` deletes rows older than 24 hours in batches of 500. **Nothing schedules it yet:** the `purge_old` command (L14B) will call it.
+- **Not wired in yet:** no view uses the limiter until the submission API (L16B) and the admin login (L13C) land.
+
+## Shared file cache (L4a)
+
+Django's file-based cache, in one directory shared by every Passenger worker. Process memory would be per worker and empty after each cold start.
+
+- **Where:** `CACHE_DIR`. Defaults to `backend/.cache/local/` locally and `~/jobsboard-cache/<env>/` on the server, outside the web root and the release directory. Django creates it with mode 700, and `manage.py check` fails (`common.E001`) if an existing directory has any other mode.
+- **Keys:** `apps/common/cachekeys.py`. `job_page_key(slug)`, `listing_key(request.GET)` and `stats_key()` return `ndc:<version>:<namespace>:<digest>`.
+- **Invalidation:** `bump_version()` replaces the global version, so every earlier entry stops being found. Nothing is deleted key by key. Saving or deleting a `Job` through the ORM bumps it after the transaction commits, once per transaction (`apps/catalog/signals.py`), which covers admin edits.
+- **Listing keys:** `listing_key` ignores parameter order, the order of values in a comma-separated filter, unknown parameters, empty values and the defaults for `sort`, `page` and `per_page`. It does not validate: the API must answer an invalid request with its 400 before any cache lookup, and pass clamped values as their effective value. Keep `LISTING_*` in `cachekeys.py` in step with the API's parameters.
+- **Lifetimes:** `CACHE_TTL` in settings: job page 600 s, listing 60 s, stats 300 s.
+- **What may be cached:** only what `cachekeys.is_cacheable(request, response)` accepts. A response that sets a cookie is never cached.
+- **Disk and inodes:** one file per entry, capped by `MAX_ENTRIES` (5000). `cachekeys.cache_usage()` reports entries and bytes for `rollup_stats` (L14B).
+- **Not wired in yet:** no view reads or writes the cache until response caching lands (L11B).
 
 ## Health endpoints (L11)
 

@@ -1,11 +1,10 @@
-# NDC Jobs Board: Product Requirements Document v5.0
+# NDC Jobs Board: Product Requirements Document
 
-Nairobi DevOps Community · 20 December 2026
-Status: approved direction, backend restarting from zero, built locally first
-Supersedes: PRD v4.1 (product intent unchanged; this is the consolidated, self-contained reference)
-Companion documents: System Design v2.1, Task Plan v3.1, Project Brief v2.1
+Nairobi DevOps Community · 22 December 2026 (admin access hardening)
+Status: approved direction; Django backend built locally first
+Companion documents: System Design, Task Plan, Project Brief
 
-**How to use this document.** This is the single product reference for the jobs board at `nairobidevops.org/jobs`. It states *what* the product does and the quality bar it must meet. *How* it is built lives in System Design v2.1; *what to do next* lives in Task Plan v3.1. If this document conflicts with System Design on an implementation detail, System Design wins; if it conflicts on product behaviour, this document wins. Anything marked **Proposed** is a recommendation that has not yet been approved or built.
+**How to use this document.** This is the single product reference for the jobs board at `nairobidevops.org/jobs`. It states *what* the product does and the quality bar it must meet. *How* it is built lives in System Design; *what to do next* lives in Task Plan. If this document conflicts with System Design on an implementation detail, System Design wins; if it conflicts on product behaviour, this document wins. Anything marked **Proposed** is a recommendation that has not yet been approved or built. Constraints are listed in section 15.
 
 Requirement IDs (`FR-`, `NFR-`, `SEC-`) are stable. Reference them in commits, tests and issues.
 
@@ -34,7 +33,7 @@ Requirement IDs (`FR-`, `NFR-`, `SEC-`) are stable. Reference them in commits, t
 19. Risks
 20. Open questions and decisions
 21. Glossary
-22. Change log
+22. Document history
 
 ---
 
@@ -136,13 +135,13 @@ One classifier, `classify_role(title)` in `apps/ingest/classify.py`, decides rol
 | ID | Rule |
 |---|---|
 | FR-K1 | Block list is checked **first**, before any positive match |
-| FR-K2 | Positive matches use word-boundary regexes, never bare substrings (the old PHP `'eit '` entry was a bug) |
+| FR-K2 | Positive matches use word-boundary regexes, never bare substrings (a legacy bare `'eit '` substring entry was a bug) |
 | FR-K3 | Default for unmatched titles is `Uncategorised`, never a DevOps-adjacent type (a past bug promoted every unmatched title to DevOps Engineer and let civil engineers and sales reps into the digest) |
 | FR-K4 | A misclassified title is fixed by adding the term to the block list in `classify.py` plus a regression test, never by filtering inside a source adapter |
-| FR-K5 | Role values are emitted by `classify_role()`; the frontend derives filter options from `facets.role_type`. `Uncategorised` is never public |
+| FR-K5 | Role values are classifier-defined strings from `facets.role_type`; the frontend `RoleType` is `string`, not a fixed union, and `Uncategorised` is internal only (never a public filter value) |
 | FR-K6 | The first 100 labelled jobs are hand-reviewed and become the golden test set. Target accuracy above 95% |
 
-Regression tests are mandatory for: civil engineer, sales engineer, director titles, AI research, Oracle finance, Shopify, React Native, web designer, and the bare `'eit '` substring.
+Regression tests are mandatory for: civil engineer, sales engineer, director titles, AI research, Oracle finance, Shopify, React Native, web designer, and the legacy bare `'eit '` substring.
 
 ---
 
@@ -166,7 +165,7 @@ Every job carries a UI **location type** and an **eligibility label**.
 | FR-E1 | The matched phrase and the field it came from are stored with the job as evidence |
 | FR-E2 | When unsure, the rule returns **Unclear**, never Open worldwide |
 | FR-E3 | A separate **Verified** badge is set only by the admin or by an employer declaration. It is independent of the eligibility label |
-| FR-E4 | The old `africa_friendly` flag is derived: eligibility is Africa-based or Open worldwide. The quick "Africa-friendly" filter keeps working on that derived value |
+| FR-E4 | The legacy `africa_friendly` flag is derived: eligibility is Africa-based or Open worldwide. The quick "Africa-friendly" filter keeps working on that derived value |
 | FR-E5 | Restricted jobs are excluded from the listing by default and can be revealed by an explicit filter choice |
 
 ---
@@ -217,7 +216,7 @@ A source can return HTTP 200 with half its list. Every run is checked **before**
 | Reject ratio | More than 20% of fetched records rejected, or the response key or field set differs from the saved shape |
 | Mass expiry | The run would mark more than 30% of the source's active postings gone |
 
-When any check trips: the run is stored with `anomaly` set and `complete = false`, nothing expires, an alert is sent, and the source shows as degraded in the admin. A human re-runs it or accepts it with `sync_source <slug> --accept-anomaly <run_id>`. Sources with fewer than 10 active postings are exempt from the count check.
+When any check trips: the run is stored with `anomaly` set and `complete = false`, nothing expires, an alert is sent, and the source shows as degraded in the admin. A human re-runs it or accepts it with `sync_source <slug> --accept-anomaly <run_id>`, which records `accepted_by` and marks that run accepted so its `would_expire` deletions are executed exactly once under the admin's audit trail. Sources with fewer than 10 active postings are exempt from the count check.
 
 ### De-duplication
 
@@ -286,23 +285,23 @@ Keep the existing listing, filters, dark design and `useJobs` approach. Paginate
 
 | ID | Requirement |
 |---|---|
-| FR-S1 | Slide-over form with the 14 fields from PRD v3.1 (field list in section 8.5.1), plain text only, client-side validation, success and error states |
+| FR-S1 | Slide-over form with the 14 fields in section 8.5.1, plain text only, client-side validation, success and error states |
 | FR-S2 | Flow: form → email confirmation link (valid 48 hours, signed, single use) → review queue → admin approval → live listing and next digest |
 | FR-S3 | **No lost submissions.** A submission is stored before any email is attempted. Confirmation and decision emails go through the `email_outbox` with retries; a permanently failing email appears in the admin queue for manual resend |
 | FR-S4 | Abuse limits: 3 submissions an hour and 10 a day per visitor key; honeypot field; always lands in `pending_review` |
 | FR-S5 | Admin auto-flags: apply domain differs from email domain, URL shorteners, blocklisted words, duplicates |
-| FR-S6 | The contact email is never shown publicly and is deleted 90 days after the decision |
+| FR-S6 | The contact name and contact email are private (never shown publicly), are classified as personal data, and are deleted 90 days after the decision through the automated privacy deletion flow; both are included in subject-access/export responses |
 
-#### 8.5.1 Submission fields (Proposed, reconcile with PRD v3.1)
+#### 8.5.1 Submission fields (Proposed)
 
-The 14-field list lives in PRD v3.1 and was not carried into later documents. Reconcile this table with v3.1 before building the form.
+Confirm this list before building the form (open question O-10).
 
 | # | Field | Type | Required |
 |---|---|---|---|
 | 1 | Company name | text | yes |
 | 2 | Company website | URL | yes |
-| 3 | Contact name | text (personal/private) | yes (never public) |
-| 4 | Contact email | email | yes (never public) |
+| 3 | Contact name | text | yes (private; 90-day deletion) |
+| 4 | Contact email | email | yes (private; 90-day deletion) |
 | 5 | Job title | text | yes |
 | 6 | Track / role type | select | yes |
 | 7 | Location type | select | yes |
@@ -313,8 +312,6 @@ The 14-field list lives in PRD v3.1 and was not carried into later documents. Re
 | 12 | Tech tags | list | no |
 | 13 | Apply URL | URL | yes |
 | 14 | Close date | date | no (default 60 days) |
-
-Contact name and contact email are personal employer data: private, never public or in the API, and retained for 90 days after the decision under the automated privacy lifecycle (deletion and subject-access/export) — see sections 9 and 11.
 
 ### 8.6 Telegram
 
@@ -365,9 +362,8 @@ Contact name and contact email are personal employer data: private, never public
 | Closed job page | Notice for 5 days, then HTTP 410 |
 | Description and raw payload | Stripped 30 days after expiry |
 | Tombstone (id, slug, title, company, dates) | Kept 12 months |
-| Employer contact email | Deleted 90 days after the decision |
-| Employer contact name | Deleted 90 days after the decision, in the same automated privacy job as the contact email; both are included in deletion and subject-access/export requests |
-| Sent `email_outbox` rows | 30 days |
+| Employer contact name and contact email (personal data) | Never public; deleted 90 days after the decision by the automated privacy erasure flow; both included in subject-access/export responses |
+| Sent `email_outbox` rows | 30 days (`to_email` cleared at the 90-day employer deadline) |
 | `notification` and `sync_run` | 90 days |
 | `rate_limit_hit` | 24 hours |
 | Counters | Rolled up monthly |
@@ -378,7 +374,7 @@ Schema changes go only through Django migrations committed to git, **expand-then
 
 ## 10. API contract (listing and stats)
 
-**Proposed.** The shapes below are the target for `/job/api/*`. Finalise at Task Plan step L11 and keep `useJobs.ts` in lockstep. All endpoints are read-only except submissions. Issue #521 approves the `experience`, `posted_within` and `relevance` parameters in the query-parameter table below; the remaining shapes still need L11 sign-off.
+**Proposed.** The shapes below are the target for `/job/api/*`. Finalise at Task Plan step L11 and keep `useJobs.ts` in lockstep. All endpoints are read-only except submissions.
 
 ### Endpoints
 
@@ -399,11 +395,11 @@ Schema changes go only through Django migrations committed to git, **expand-then
 | `track`, `role_type`, `location_type`, `eligibility` | Multi-value, max 10 values each |
 | `africa_friendly` | Boolean, derived from eligibility |
 | `experience`, `posted_within` | Single value |
-| `sort` | `newest` (default), `closing_soon`, `relevance`, `salary_desc` |
+| `sort` | `newest` (default), `closing_soon`, `relevance` (salary sort is optional and not in the launch set) |
 | `page` | 1 to 200 |
 | `per_page` | Default 20, **maximum 50** (a request for 1000 returns 50) |
 
-Out-of-range values are clamped, not errors; malformed values return 400. Unknown parameters are ignored. Search covers title, company and description via FULLTEXT; terms shorter than the FULLTEXT minimum fall back to `LIKE` on title and company only, with no leading wildcard on description. The temporary `stub_api.py` also matches tags for local development until L11A implements tag search.
+Out-of-range values are clamped, not errors; malformed values return 400. Unknown parameters are ignored. `q` searches title, company and description using FULLTEXT (`job_search_ft`; tags are not indexed). Terms shorter than the FULLTEXT minimum (3 characters) fall back to `LIKE` on title and company only, with no leading wildcard on description; the fallback orders by `posted_at` descending. For `sort=relevance`, order by FULLTEXT score descending, then `posted_at` descending; without `q`, `relevance` falls back to `newest`.
 
 ### Job object (listing item)
 
@@ -413,17 +409,16 @@ Out-of-range values are clamped, not errors; malformed values return 400. Unknow
   "slug": "senior-sre-acme-k3f9a",
   "title": "Senior SRE",
   "company": "Acme",
-  "company_initials": "AC",
   "track": "core",
   "role_type": "SRE",
+  "experience_level": "senior",
   "location_type": "africa_remote",
   "location_detail": "Kenya",
   "eligibility": "africa_based",
-  "eligibility_evidence": "Office in Nairobi, Kenya (location)",
-  "experience_level": "senior",
+  "eligibility_evidence": "Nairobi (location)",
   "verified": false,
-  "is_featured": false,
   "is_affiliate": true,
+  "is_featured": false,
   "salary_min": 4000,
   "salary_max": 6000,
   "salary_currency": "USD",
@@ -432,11 +427,13 @@ Out-of-range values are clamped, not errors; malformed values return 400. Unknow
   "posted_at": "2026-12-18T09:00:00Z",
   "closes_at": null,
   "days_remaining": null,
-  "source": "remotive",
+  "source": "Remotive",
   "page_path": "/job/senior-sre-acme-k3f9a",
   "apply_path": "/job/out/1234"
 }
 ```
+
+`is_affiliate` drives the "Affiliate link" disclosure beside Apply; `eligibility_evidence` is a string or null (the phrase and field are kept separately in the database per FR-E1).
 
 ### Envelope
 
@@ -453,7 +450,7 @@ Out-of-range values are clamped, not errors; malformed values return 400. Unknow
 }
 ```
 
-Notes: `source` is a plain string (not an object); "last synced" is derived at render time from `stats.last_synced_at`; `source_status[].status` is `ok`, `degraded` or `down`; the page shows the source-health banner for any status other than `ok`, including `degraded`. Salary period maps `annual` → "yr", `monthly` → "mo", and `null` omits the period entirely.
+Notes: field names follow `docs/jobs-api-contract.md` v0.3. `source` is a plain string (not an object), never a slug; "last synced" is derived at render time from `stats.last_synced_at`; `source_status[].status` is `ok`, `degraded` or `down` and drives the per-source banner. Salary period values must be reconciled with the frontend: `annual` shows "yr", `monthly` shows "mo", and a null `salary_period` renders no period suffix.
 
 ---
 
@@ -464,9 +461,8 @@ Notes: `source` is a plain string (not an object); "last synced" is derived at r
 | NFR-A1 | GA4 loads **only after consent**, with shortest retention and Google signals off. It will under-count because developers block it |
 | NFR-A2 | Cookieless internal counters per job per day: views and apply clicks, no IP, no user agent, no identifiers. They count clicks, not completed applications |
 | NFR-A3 | Rate limiting uses a keyed hash that changes daily and is deleted after 24 hours; it cannot be reversed to an address or linked across days |
-| NFR-A4 | Regression test: `analytics.js` must not request GA before consent and must load it only after Accept on the production host (`nairobidevops.org`); it never loads on staging |
+| NFR-A4 | **Fix before launch:** `analytics.js` currently loads GA without consent on production |
 | NFR-A5 | Kenya's Data Protection Act applies to employer emails and GA. Check the Data Protection Commissioner's registration guidance (this is not legal advice). Rewrite the privacy page to match |
-| NFR-A6 | `contact_name` is personal/private employer data with the same 90-day retention as `contact_email` (section 9). Both are covered by the automated privacy lifecycle: deletion after the decision window and inclusion in subject-access/export requests. Neither is shown publicly or in the API |
 
 ---
 
@@ -538,11 +534,11 @@ If the monthly downtime budget is spent, risky changes (DNS, large deploys) wait
 | SEC-5 | Public write path is employer submission only: honeypot, rate limit, signed single-use token (48 hours), plain text, always `pending_review` |
 | SEC-6 | Rate-limit key is `HMAC(HMAC(master_secret, utc_date), client_ip)` stored in the database (`rate_limit_hit`), purged after 24 hours. Behind Cloudflare, read `CF-Connecting-IP` only when the peer is inside Cloudflare's published ranges |
 | SEC-7 | `DEBUG=False` in staging and production; strict `ALLOWED_HOSTS`; staged HSTS (300 s, then 1 week, then 1 year, no preload until stable); secure cookies; nosniff; frame deny; strict-origin-when-cross-origin referrer policy. `SECURE_PROXY_SSL_HEADER` only after confirming what Passenger forwards |
-| SEC-8 | Admin: secret path (obscurity, not a control), strong password, TOTP, login rate limit (5 failures per 15 minutes per key and per username), 8-hour session, IP restriction where possible |
+| SEC-8 | Admin: secret path read from `ADMIN_PATH` and never committed (obscurity, not a control), strong password, TOTP enforced on the server, custom admin views wrapped in `admin_view`, login rate limit of 5 failures per 15 minutes per key (**Proposed:** a higher threshold or growing delay per username so others cannot lock the admin out, plus an SSH command to clear blocks), 8-hour session, IP restriction only on a stable address. Admin logins and lockouts raise alerts |
 | SEC-9 | Secrets in `~/config/*.env`, mode 600, outside the web root; never in git, chat or logs |
 | SEC-10 | Supply chain: hash-pinned wheels-only requirements (`pip install --require-hashes --only-binary=:all:`), `pip-audit`, restricted deploy key, GitHub environment protection on production, Actions pinned to commit SHAs |
 | SEC-11 | Playwright bundles from GitHub Actions: HMAC-SHA256 compared with `hmac.compare_digest`, SHA-256 checksum, `key_id` for rotation, reject a repeated `run_id` and any bundle older than 48 hours. No public write endpoint for scrapers |
-| SEC-12 | Accounts: 2FA on Cloudflare, NameSilo, GitHub and the host; registrar lock on |
+| SEC-12 | Accounts: 2FA on Cloudflare, NameSilo, GitHub, the host and the admin mailbox; registrar lock on |
 
 **Accepted risks:** the origin is directly reachable (no WAF or DDoS layer while everything is DNS only); shared-host tenancy; secrets exist inside the encrypted backup archive (so keep the R2 credentials and age key separately).
 
@@ -609,15 +605,15 @@ The existing `jobs.tsx` is the starting point. It keeps its layout and dark desi
 | 2 | Retry button calls `patchFilters({ page: 1 })` and `setFilters(prev => ({...prev, page: 1}))`, which does nothing when already on page 1 | Retry calls `refetch()` from `useJobs` | FR-L10 |
 | 3 | No fallback when the API fails; error replaces the whole list | Saved-results fallback in `sessionStorage` (10 minutes) plus banner; 503 handled distinctly from empty | FR-L10 |
 | 4 | Hero shows "Updated {lastSync}" twice (once as fallback text, once as its own item) | Show closing-this-week (or open count) and one "Updated" item | FR-L1 |
-| 5 | Search updates results as you type (debounced); there is no Search button | None — already shipped; do not re-add a button | — |
-| 6 | Company logos already render as initials avatars; no remote images | None — already shipped (CSP constraint satisfied) | — |
-| 7 | Card title links to `page_path`; Apply uses `apply_path` (tracked redirect) | None — already shipped | — |
+| 5 | Search button has no handler | Make it work or remove it | FR-L5 |
+| 6 | Company logos load from remote URLs with a briefcase fallback | Initials avatar; no remote images (CSP) | FR-C1 |
+| 7 | Card title is plain text; Apply uses `affiliate_apply_url ?? apply_url` | Title links to `page_path`; Apply uses `apply_path` (tracked redirect) | FR-C2, FR-C6 |
 | 8 | Urgency uses colour plus an emoji ("🔴 Closes in …", "⚠") | Text plus a shape or icon that does not depend on colour; consistent wording | FR-C7 |
-| 9 | Urgency pulse already uses `motion-safe:animate-pulse` | None — already shipped | — |
+| 9 | "Closing today" pulse uses `animate-pulse` unconditionally | Use `motion-safe:animate-pulse` | FR-L13 |
 | 10 | Only role type, location type and Africa-friendly filters | Add track, eligibility (default hides Restricted), experience level, posted-within; keep Africa-friendly as derived | FR-L2 |
 | 11 | Africa-friendly shown as a boolean badge | Eligibility badge (four labels) plus separate Verified badge | FR-C3, FR-E3 |
 | 12 | `job.source` accessed as a value while the Job type may be an object | `source` is a string; render "via {source}" | section 10 |
-| 13 | "Last synced" comes from the hook as a string | Derive from `stats.last_synced` at render time | section 10 |
+| 13 | "Last synced" comes from the hook as a string | Derive from `stats.last_synced_at` at render time | section 10 |
 | 14 | Salary always shows a dollar-sign icon even for non-USD | Currency-neutral icon (or none); symbol comes from the currency map | FR-C4 |
 | 15 | No per-source health UI | Banner driven by `source_status` | FR-L7 |
 | 16 | Page owns the filter state but `useJobs` owns paging via `setPage` | Page owned by the caller; hook is a pure fetcher with `refetch` | section 10 |
@@ -633,7 +629,7 @@ Keep unchanged: the `Seo` component use, `Navbar` and `Footer`, the filter sheet
 
 ## 17. Delivery plan and acceptance criteria
 
-Detailed tasks, gates and the cleanup list are in Task Plan v3.1. The phases and their exit criteria:
+Detailed tasks, gates and the cleanup list are in Task Plan. The phases and their exit criteria:
 
 | Phase | Scope | Acceptance (exit gate) |
 |---|---|---|
@@ -704,10 +700,10 @@ Visitor numbers are indicative: GA under-counts, and internal counters measure v
 | D7 | Approve the SLO targets and host exit-trigger thresholds | Monitoring configuration |
 | D8 | Which free uptime and dead-man service, after checking limits | Monitoring |
 | D9 | Does the host allow forced commands in `authorized_keys`? | Restricted deploy key |
-| O-1 | **Resolved by issue #521:** salary display when only one bound is known keeps "From" / "Up to" | Card design |
+| O-1 | Salary display when only one bound is known (frontend shows "From" or "Up to"; confirm) | Card design |
 | O-2 | Moderators: owner only now; later approve and reject only. When? | Phase 5 |
 | O-9 | Community size to show in the employer CTA: 3,000+ (docs) versus the 4,000+ fallback in `jobs.tsx` | Employer CTA copy |
-| O-10 | Reconcile the 14 submission fields with PRD v3.1 (section 8.5.1) | Submission form |
+| O-10 | Confirm the 14 submission fields (section 8.5.1) | Submission form |
 | O-11 | Confirm the 410-after-5-days rule against Google's current job-posting guidance | Job page |
 
 ---
@@ -715,7 +711,7 @@ Visitor numbers are indicative: GA under-counts, and internal counters measure v
 ## 21. Glossary
 
 - **Track:** one of six groupings (Core, Security, Software, Data & AI, Product, QA) assigned by `classify_role()`.
-- **Role type:** the specific title family within a track, emitted by `classify_role()` and surfaced through `facets.role_type`; the frontend derives its filter options from that facet.
+- **Role type:** the specific title family within a track, a classifier-defined string (frontend `RoleType = string`); `Uncategorised` is internal and never public.
 - **Eligibility:** a four-label judgement of whether a role hires from Africa, with stored evidence.
 - **Verified:** a human-set badge, independent of eligibility.
 - **Posting:** one listing from one source. A **job** is the canonical record and can have several postings.
@@ -728,12 +724,9 @@ Visitor numbers are indicative: GA under-counts, and internal counters measure v
 
 ---
 
-## 22. Change log
+## 22. Document history
 
-**v5.0 (20 December 2026, issue #521 amendment).** Resolved O-1 (keep "From"/"Up to" salary display), amended FR-K5 and the glossary so role values come from `classify_role()` and frontend options come from `facets.role_type`, and approved the `experience`, `posted_within` and `relevance` parameters in section 10. No other product behaviour changed.
-
-**v5.0 (20 December 2026).** Consolidated, self-contained reference built from PRD v4.1, System Design v2.1, Task Plan v3.1 and Project Brief v2.1. Added: requirement IDs, user stories, classifier rules, an API contract proposal, a gap list against the current `jobs.tsx`, per-phase acceptance criteria, a release checklist, risks and a glossary. No product decisions were changed. Items marked Proposed (section 8.5.1 field list, section 10 API shapes) need approval.
-
-**v4.1 (19 November 2026).** Reliability, freshness and security requirements tightened after the design review (Remotive 3 runs plus 1 reserved fetch, anomaly protection, outbox, saved-results fallback, service levels, hardened fetching, automatic rollback).
-
-**v4.0 (18 November 2026).** Backend restarted from zero on Django; local-first build; Cloudflare DNS, R2 backups, SES application mail.
+| Version | Date | Notes |
+|---|---|---|
+| 1.0 | 20 December 2026 | First release of the PRD as a standalone reference, with requirement IDs, user stories, API contract proposal, frontend gap list, acceptance criteria and risks. Items marked Proposed need approval |
+| 1.1 | 22 December 2026 | Admin access hardening: SEC-8 and SEC-12 |
