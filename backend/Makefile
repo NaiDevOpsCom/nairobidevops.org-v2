@@ -48,10 +48,9 @@ check-deps:
 check:
 	$(PY) manage.py check
 
-# Production settings must load and pass Django's deploy checks. The secrets are
-# generated on the spot, so no real one is needed and W009 (weak key) cannot hide.
-# The warnings in DEPLOY_EXPECTED are staged in deliberately (see README); any
-# other finding fails the gate.
+# Production settings must load and pass Django's deploy checks. The script
+# (scripts/check_deploy.py) allows only the warnings staged in deliberately, and
+# generates a throwaway secret key when none is configured.
 check-deploy:
 	$(PY) scripts/check_deploy.py
 

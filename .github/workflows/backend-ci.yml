@@ -6,12 +6,24 @@ name: Backend CI
 #
 # Each step calls one target of backend/Makefile, so CI and the local gate run
 # the same commands. Add a new check to the Makefile first, then here.
+#
+# How this differs from the other workflows:
+# - project-checks.yml used to carry a "Backend checks" job that ran `make gate`
+#   as one step, and only on pull requests into main and pre-staging. That job
+#   moved here, split into one step per check.
+# - deploy-backend-staging.yml and deploy-backend-prod.yml are switched off
+#   (manual only) and still validate the old PHP backend with Composer. They
+#   deploy; this workflow never does.
 on:
+  # No `paths` filter here on purpose. A required check that is filtered out by
+  # path never reports, and GitHub then blocks the pull request for good. The
+  # `changes` job decides instead, and a job skipped by `if` counts as passed.
   pull_request:
-    paths:
-      - "backend/**"
-      - "tools/github-issues/**"
-      - ".github/workflows/backend-ci.yml"
+    branches:
+      - main
+      - pre-staging
+      # Integration branch for the backend rewrite. Remove once it has merged.
+      - feat/jobpage01
   push:
     branches:
       - main
@@ -33,8 +45,47 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect backend changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: the pull request's base commit must be present to diff against.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Pushes are already filtered by `paths`, and a manual run is always wanted.
+      - name: Decide whether the backend gate is needed
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "backend=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only "$BASE_SHA...HEAD")"
+          pattern='^(backend/|tools/github-issues/|\.github/workflows/backend-ci\.yml$)'
+          if grep -qE "$pattern" <<< "$changed"; then
+            echo "backend=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "backend=false" >> "$GITHUB_OUTPUT"
+            echo "No backend files changed; the backend gate is skipped."
+          fi
+
   backend:
     name: Backend checks
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
