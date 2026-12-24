@@ -1,11 +1,8 @@
 # NDC Jobs Backend (Django)
 
 Task Plan v3.1 steps **L1 to L6**: settings, mount parity, models and migrations, the role
-classifier and the eligibility rules, plus the rate limiter from L4a. Collectors, pipeline, the
-real API and pages are not here yet (the rest of L4a, and L7 onwards). Source of truth: System Design v2.1, Task Plan v3.1.
-Task Plan steps **L1 to L6**: settings, mount parity, models and migrations, the role
-classifier and the eligibility rules. Collectors, pipeline, the real API and pages are not here
-yet (L4a and L7 onwards). Source of truth: `docs/system-design.md`, `docs/task-plan.md`.
+classifier and the eligibility rules, plus the fetch budget from L7. Collectors, pipeline, the
+real API and pages are not here yet (L4a and the rest of L7 onwards). Source of truth: System Design v2.1, Task Plan v3.1.
 
 ## What is in the scaffold
 
@@ -16,7 +13,8 @@ yet (L4a and L7 onwards). Source of truth: `docs/system-design.md`, `docs/task-p
 | `config/urls.py` | Secret-path admin first, catalog routes, slug catch-all reserved for last |
 | `apps/common/` | `MonitoredCommand` (heartbeat, `GET_LOCK`, JSON log line), `heartbeat.ping`, `check_setup` smoke command, `netsafe.safe_fetch` (the only way to fetch an untrusted URL) |
 | `apps/catalog/` | `/health` (keeps the `python` key; 503 if the DB is down) |
-| `apps/{sources,ingest,notify,stats,submissions}/` | Empty app shells, filled from L4 on |
+| `apps/sources/` | `budget` (daily fetch budget per source). Collectors arrive from L7 |
+| `apps/{ingest,notify,stats,submissions}/` | App shells, filled from L4 on |
 | `deploy/passenger_wsgi.py.example` | Template for the server app root (Phase D, do not deploy yet) |
 | `requirements*.in / .txt` | Hash-pinned lockfiles, wheels-only install |
 
@@ -213,6 +211,17 @@ On every hop it:
 5. applies a 5-second connect and read timeout, a 1 MiB size cap and a 15-second total deadline that covers name resolution, connecting, the TLS handshake, headers and body, however slowly a server sends; and sends no cookies and a fixed user agent.
 
 It raises a `FetchError` subclass when it cannot fetch safely, and returns 4xx and 5xx answers for the caller to judge. It uses only the standard library, so it adds no dependency. Code that calls `safe_fetch` passes `resolver=` and `transport=` fakes in its tests. The only sockets the suite opens are in `test_netsafe.py`, which runs the real transport against a server it starts on loopback; nothing leaves the machine and no name is looked up.
+
+## Fetch budget (L7)
+
+`apps/sources/budget.py` keeps every source inside its daily request limit (Remotive: 4).
+
+- **Rule:** scheduled requests may use `daily_fetch_limit - 1` a day. The last fetch is reserved for a retry inside a run or a manual run.
+- **Where it is stored:** nowhere of its own. What is spent is the sum of `SyncRun.http_requests` for the source since 00:00 UTC, so it survives restarts.
+- **Collectors:** call `budget.consume(run)` before every HTTP request, and `budget.consume(run, reserved=True)` for a retry or a manual run. Make the request only if it returns. Call it outside any transaction: it commits the count itself and raises `RuntimeError` inside one, because a rollback would erase a request that was really sent.
+- **When it is spent:** `consume` raises `BudgetExhaustedError`. If the run fetched nothing, call `budget.record_skip(run)`: the run is stored as `skipped_budget`, is not complete, and so can never expire a job. It returns `True`, and logs a warning, on the second skip in a row.
+- **No published limit:** 24 a day (the model default).
+- **Midnight UTC:** a run may only fetch on the UTC day it started. `consume` raises `RunOutsideBudgetDayError` for a run still going after midnight; end it as partial and let the next run start a fresh count.
 
 ## Models and migrations (L4)
 
