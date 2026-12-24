@@ -4,7 +4,8 @@ Run as part of ``make gate`` with production settings. The three deliberate
 warnings documented in System Design section 8 are allowed (W005, W021, W008).
 When no real secret key is configured, a short random fallback key is generated
 at runtime; W009 is allowed only for that fallback. Any other warning or error
-fails the gate.
+fails the gate. A missing ``RATELIMIT_MASTER_SECRET`` is also filled with a
+throwaway value, because production settings will not load without one.
 
 Usage:  python scripts/check_deploy.py        (exit 1 on unexpected issues)
 """
@@ -63,6 +64,11 @@ def main() -> int:
 
     os.environ.setdefault("ALLOWED_HOSTS", "nairobidevops.org")
     os.environ.setdefault("FORCE_SCRIPT_NAME", "/job")
+    # Production settings refuse to load without the rate-limit secret. The check is
+    # about Django's deploy warnings, not about this value, so CI and a developer
+    # machine get a throwaway one. A configured value is left alone.
+    if not os.environ.get("RATELIMIT_MASTER_SECRET", "").strip():
+        os.environ["RATELIMIT_MASTER_SECRET"] = secrets.token_urlsafe(48)
     used_fallback_key = not os.environ.get("DJANGO_SECRET_KEY", "").strip()
     if used_fallback_key:
         os.environ["DJANGO_SECRET_KEY"] = generate_fallback_secret_key()

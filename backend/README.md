@@ -105,14 +105,32 @@ If the admin loads but its CSS or login redirect points at `/static/` or `/admin
 ## Quality gates
 
 ```bash
-make gate        # ruff, ruff format --check, mypy, pytest, manage.py check, deploy check, pip check, pip-audit
+make gate        # everything below, in this order
 ```
+
+| Target | Runs |
+|---|---|
+| `make lint` | `ruff check`, `ruff format --check` |
+| `make typecheck` | `mypy` (strict) |
+| `make check-migrations` | `makemigrations --check --dry-run`, `scripts/check_migrations.py` |
+| `make test` | `pytest` on MySQL |
+| `make check-deps` | `pip check`, `pip-audit` |
+| `make check` | `manage.py check` |
+| `make check-deploy` | `manage.py check --deploy` with production settings (`scripts/check_deploy.py`) |
+
+CI (`.github/workflows/backend-ci.yml`) runs the same targets, one step each, against a MySQL 8.0
+service. It runs for pull requests into `main`, `pre-staging` or `feat/jobpage01`, and for pushes to
+`pre-staging` or `main`, when the change touches `backend/`, `tools/github-issues/` or the workflow
+file. On a pull request that touches none of those, the "Backend checks" job is skipped and reports
+as passed, so it is safe to make it a required check. A check that passes locally and fails there is a defect in the gate: add new checks
+as a Makefile target first, then to `gate` and to the workflow. CI also runs `make test-tools`
+(the `tools/github-issues` tests, which validate the plan files).
 
 The full suite needs MySQL 8: the model and FULLTEXT tests create `test_ndc_jobs_local`.
 Set the `DB_*` variables before `make test` and make sure the test user may create
 that database. Only the health check stubs the DB.
 
-Production-settings deploy check (run by `make gate` and CI via `scripts/check_deploy.py`):
+Production-settings deploy check (run by `make check-deploy`, so by `make gate` and CI, via `scripts/check_deploy.py`):
 
 ```bash
 DJANGO_ENV=production DJANGO_SECRET_KEY=x RATELIMIT_MASTER_SECRET=x ALLOWED_HOSTS=nairobidevops.org FORCE_SCRIPT_NAME=/job .venv/bin/python manage.py check --deploy

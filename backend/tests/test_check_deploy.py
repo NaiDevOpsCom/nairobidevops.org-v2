@@ -24,6 +24,7 @@ def controlled_env(tmp_path: Path) -> dict[str, str]:
         "DJANGO_SETTINGS_MODULE",
         "ALLOWED_HOSTS",
         "FORCE_SCRIPT_NAME",
+        "RATELIMIT_MASTER_SECRET",
     ):
         env.pop(name, None)
     env["ENV_FILE"] = str(tmp_path / "missing.env")
@@ -85,3 +86,26 @@ def test_check_deploy_rejects_weak_secret_key_from_env_file(tmp_path: Path) -> N
     result = run_check_deploy(env)
     assert result.returncode != 0, result.stdout
     assert "security.W009" in result.stderr
+
+
+def test_check_deploy_runs_without_a_rate_limit_secret(tmp_path: Path) -> None:
+    # CI has no secrets. Production settings raise without this one, which used to
+    # crash the script before it could report anything.
+    env = controlled_env(tmp_path)
+    assert "RATELIMIT_MASTER_SECRET" not in env
+    result = run_check_deploy(env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "RuntimeError" not in result.stderr
+
+
+def test_check_deploy_keeps_a_configured_rate_limit_secret(tmp_path: Path) -> None:
+    env_file = tmp_path / "deploy.env"
+    env_file.write_text(
+        f"DJANGO_SECRET_KEY={secrets.token_urlsafe(48)}\n"
+        f"RATELIMIT_MASTER_SECRET={secrets.token_urlsafe(48)}\n",
+        encoding="utf-8",
+    )
+    env = controlled_env(tmp_path)
+    env["ENV_FILE"] = str(env_file)
+    result = run_check_deploy(env)
+    assert result.returncode == 0, result.stdout + result.stderr
