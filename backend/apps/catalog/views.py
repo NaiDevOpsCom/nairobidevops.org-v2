@@ -1,11 +1,16 @@
-"""Health endpoint. Must keep the ``python`` key: the deploy gate greps for it."""
+"""Health endpoints. ``/health`` must keep the ``python`` key: the deploy gate greps for it."""
 
 import platform
 
 import django
 from django.conf import settings
+from django.db import Error as DatabaseLayerError
 from django.db import connection
 from django.http import HttpRequest, JsonResponse
+from django.utils import timezone
+from django.views.decorators.http import require_GET
+
+from .freshness import freshness_report
 
 
 def database_ok() -> bool:
@@ -31,5 +36,21 @@ def health(request: HttpRequest) -> JsonResponse:
         },
         status=200 if db_ok else 503,
     )
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+@require_GET
+def freshness(request: HttpRequest) -> JsonResponse:
+    """Data freshness and outbox backlog: 200 inside the limits, 503 outside them.
+
+    For the outside monitor only. Nothing in a deploy reads it, so a stale source
+    cannot fail one. A database error also answers 503, with no detail.
+    """
+    try:
+        report, healthy = freshness_report(timezone.now())
+    except DatabaseLayerError:  # DatabaseError and InterfaceError (connection lost)
+        report, healthy = {"status": "error", "problems": ["database_error"]}, False
+    response = JsonResponse(report, status=200 if healthy else 503)
     response["Cache-Control"] = "no-store"
     return response
