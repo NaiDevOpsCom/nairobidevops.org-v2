@@ -112,6 +112,30 @@ updates:
           - "esbuild"
           - "terser"
 
+  # Backend. requirements*.txt are pip-compile lockfiles with hashes; Dependabot
+  # updates the .in and .txt files together. Every PR touches backend/**, so
+  # .github/workflows/backend-ci.yml runs the full backend gate on it.
+  - package-ecosystem: "pip"
+    directory: "/backend"
+    target-branch: "pre-staging"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "backend"
+    # A new Django feature release or major is planned work, not a routine bump.
+    ignore:
+      - dependency-name: "django"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      backend-runtime:
+        dependency-type: "production"
+        update-types: ["minor", "patch"]
+      backend-tooling:
+        dependency-type: "development"
+        update-types: ["minor", "patch"]
+
   - package-ecosystem: "github-actions"
     directory: "/"
     target-branch: "pre-staging"

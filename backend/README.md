@@ -112,7 +112,8 @@ make gate        # everything below, in this order
 | `make typecheck` | `mypy` (strict) |
 | `make check-migrations` | `makemigrations --check --dry-run`, `scripts/check_migrations.py` |
 | `make test` | `pytest` on MySQL |
-| `make check-deps` | `pip check`, `pip-audit` |
+| `make coverage` | The same run, plus a coverage table and `coverage.xml` for Sonar. Not part of `gate`; CI runs it instead of `make test` |
+| `make check-deps` | `pip check`, `pip-audit` (exceptions in `pip-audit-ignore.txt`; policy in [`docs/quality-gates.md`](../docs/quality-gates.md)) |
 | `make check` | `manage.py check` |
 | `make check-deploy` | `manage.py check --deploy` with production settings (`scripts/check_deploy.py`) |
 

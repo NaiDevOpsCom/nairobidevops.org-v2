@@ -159,8 +159,10 @@ jobs:
       - name: Migrations (makemigrations --check, expand-only)
         run: make check-migrations
 
-      - name: Tests (pytest on MySQL)
-        run: make test
+      # `make test` plus coverage.xml. SonarCloud cannot read it while the project
+      # uses Automatic Analysis; docs/quality-gates.md describes the switch.
+      - name: Tests with coverage (pytest on MySQL)
+        run: make coverage
 
       - name: Dependencies (pip check, pip-audit)
         run: make check-deps
