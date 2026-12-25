@@ -139,6 +139,15 @@ def test_negation_with_punctuation_is_still_a_negation() -> None:
     assert label(location="Not available, in Nigeria") == UN
 
 
+def test_negated_africa_city_is_unclear() -> None:
+    # City-level African exclusions must be recognized as negations, not treated
+    # as African eligibility signals.
+    assert label(location="Worldwide except Nairobi") == UN
+    assert label(location="Worldwide except: Nairobi") == UN
+    assert label(location="DevOps Engineer - Worldwide except Lagos") == UN
+    assert label(title="DevOps Engineer - Worldwide except Lagos") == UN
+
+
 def test_restricted_location_conflicts_with_worldwide_description() -> None:
     # Location says restricted but the description explicitly says worldwide: conflict.
     result = evaluate(

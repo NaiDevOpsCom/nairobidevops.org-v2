@@ -91,13 +91,53 @@ def test_reviewed_titles_from_csv_extracts_labeled_rows_and_rejects_bad_labels()
     ]
 
     parsed[0]["reviewed_role"] = "DevOps Developer"
-    # Re-write with the bad label to exercise the failure path.
     bad = io.StringIO()
     bad_writer = csv.DictWriter(bad, fieldnames=FIELDNAMES, lineterminator="\n")
     bad_writer.writeheader()
     bad_writer.writerows(parsed)
     with pytest.raises(ValueError, match="unknown reviewed role"):
         reviewed_titles_from_csv(bad.getvalue())
+
+
+def test_sample_rows_returns_empty_for_non_positive_limit() -> None:
+    jobs = [(_job(1, "DevOps Engineer"), ["remotive"])]
+    assert sample_rows(jobs, 0) == []
+    assert sample_rows(jobs, -1) == []
+
+
+def test_rows_to_csv_neutralizes_formula_injection() -> None:
+    rows = sample_rows([(_job(1, '=HYPERLINK("http://evil.example")'), ["remotive"])], 100)
+    text = rows_to_csv(rows)
+    parsed = list(csv.DictReader(io.StringIO(text)))
+    # Dangerous values are written with a tab prefix so spreadsheets treat them
+    # as text instead of executing them as formulas.
+    assert parsed[0]["title"] == '\t=HYPERLINK("http://evil.example")'
+
+
+def test_reviewed_titles_from_csv_strips_utf8_bom() -> None:
+    rows = sample_rows([(_job(1, "DevOps Engineer"), ["remotive"])], 100)
+    parsed = list(csv.DictReader(io.StringIO(rows_to_csv(rows))))
+    parsed[0]["reviewed_role"] = "DevOps Engineer"
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=FIELDNAMES, lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(parsed)
+    assert reviewed_titles_from_csv("\ufeff" + buffer.getvalue()) == [
+        ("DevOps Engineer", "DevOps Engineer"),
+    ]
+
+
+def test_reviewed_titles_from_csv_strips_formula_tab() -> None:
+    rows = sample_rows([(_job(1, '=HYPERLINK("http://evil")'), ["remotive"])], 100)
+    parsed = list(csv.DictReader(io.StringIO(rows_to_csv(rows))))
+    parsed[0]["reviewed_role"] = "Uncategorised"
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=FIELDNAMES, lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(parsed)
+    assert reviewed_titles_from_csv(buffer.getvalue()) == [
+        ('=HYPERLINK("http://evil")', "Uncategorised"),
+    ]
 
 
 @pytest.mark.django_db

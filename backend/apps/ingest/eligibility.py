@@ -180,7 +180,7 @@ _NEGATED_AFRICA = re.compile(
     + r"){0,3}"
     + _SEP
     + r"(?:"
-    + _alt(_AFRICAN_COUNTRIES + _AFRICAN_REGIONS)
+    + _alt(_AFRICAN_COUNTRIES + _AFRICAN_CITIES + _AFRICAN_REGIONS)
     + r")(?![a-z0-9])"
 )
 

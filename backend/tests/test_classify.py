@@ -53,6 +53,27 @@ def test_block_list_is_checked_before_any_positive_rule() -> None:
         assert result.role_type == UNCATEGORISED and result.rule.startswith("block:")
 
 
+def test_customer_support_block_requires_support_role() -> None:
+    # customer X is only blocked when it names a support ROLE, so engineering
+    # titles that mention customer support as a product domain are not hidden.
+    result = classify_role("Software Engineer - Customer Support Platform")
+    assert result.role_type == "Software Engineer", result
+    # Support roles are still blocked.
+    assert classify_role("Customer Support Specialist").role_type == UNCATEGORISED
+    assert classify_role("Customer Success Manager").role_type == UNCATEGORISED
+    assert classify_role("Customer Happiness Advocate").role_type == UNCATEGORISED
+
+
+def test_devex_requires_technical_role_suffix() -> None:
+    # developer experience / productivity followed by a non-technical role must
+    # not claim Platform Engineering before the Product rule.
+    assert classify_role("Developer Experience Product Manager").role_type == "Product Manager"
+    assert classify_role("Developer Productivity Product Manager").role_type == "Product Manager"
+    # Technical suffixes still map to Platform Engineering.
+    assert classify_role("Developer Experience Engineer").role_type == "Platform Engineering"
+    assert classify_role("Developer Productivity Engineer").role_type == "Platform Engineering"
+
+
 def test_default_is_uncategorised_never_a_devops_role() -> None:
     result = classify_role("Chief Happiness Wizard")
     assert result == Classification(UNCATEGORISED, None, "block:executive_and_director")

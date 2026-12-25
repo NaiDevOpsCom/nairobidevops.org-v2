@@ -30,6 +30,19 @@ from apps.ingest.classify import ROLE_RULES, UNCATEGORISED, classify_role, norma
 DEFAULT_SOURCES = ("remotive", "weworkremotely")
 VALID_REVIEWED_ROLES = frozenset({UNCATEGORISED, *(role for _, _, role, _ in ROLE_RULES)})
 
+# Characters that make a spreadsheet app treat a cell as a formula (OWASP
+# formula-injection set). Prefixing the cell with a tab forces text
+# interpretation without changing the visible value.
+_FORMULA_PREFIXES = frozenset("=+@-\t\r\n")
+
+
+def _sanitize_cell(value: str) -> str:
+    """Neutralize spreadsheet formula-injection in an exported cell."""
+    if isinstance(value, str) and value[:1] in _FORMULA_PREFIXES:
+        return "\t" + value
+    return value
+
+
 FIELDNAMES = (
     "job_id",
     "title",
@@ -50,6 +63,8 @@ def sample_rows(
     jobs_with_sources: Iterable[tuple[Job, list[str]]], limit: int
 ) -> list[dict[str, str]]:
     """Build review rows, keeping the first ``limit`` unique normalized titles."""
+    if limit < 1:
+        return []
     rows: list[dict[str, str]] = []
     seen: set[str] = set()
     for job, sources in jobs_with_sources:
@@ -84,7 +99,8 @@ def rows_to_csv(rows: list[dict[str, str]]) -> str:
     buffer = io.StringIO()
     writer = csv.DictWriter(buffer, fieldnames=FIELDNAMES, lineterminator="\n")
     writer.writeheader()
-    writer.writerows(rows)
+    for row in rows:
+        writer.writerow({key: _sanitize_cell(value) for key, value in row.items()})
     return buffer.getvalue()
 
 
@@ -95,8 +111,12 @@ def reviewed_titles_from_csv(csv_text: str) -> list[tuple[str, str]]:
     ``ValueError`` so a typo can never enter ``tests/golden_titles.py``.
     """
     pairs: list[tuple[str, str]] = []
+    # Spreadsheet tools often save UTF-8 with a leading BOM; strip it so the
+    # first column is parsed correctly.
+    if csv_text.startswith("\ufeff"):
+        csv_text = csv_text[1:]
     for row in csv.DictReader(io.StringIO(csv_text)):
-        title = (row.get("title") or "").strip()
+        title = (row.get("title") or "").strip().lstrip("\t")
         label = (row.get("reviewed_role") or "").strip()
         if not label:
             continue

@@ -275,8 +275,21 @@ BLOCK_RULES: list[tuple[str, re.Pattern[str]]] = [
             r"warehouse",
             r"cashier",
             r"receptionist",
-            r"customer (service|success|support|onboarding|happiness)",
-            r"(technical|customer) support",
+            # Only block customer X when it is a support ROLE (followed by a
+            # support-role word), so engineering titles that mention customer
+            # support as a product domain (e.g. "Software Engineer, Customer
+            # Support Platform") are not wrongly hidden. Bare customer roles
+            # still fall through to ``Uncategorised`` via the default.
+            r"customer (service|success|support|onboarding|happiness)\s+"
+            r"(?:representative|rep|agent|specialist|manager|lead|associate"
+            r"|team|engineer|analyst|coordinator|director|executive|advocate"
+            r"|partner|consultant)",
+            # Only block technical/customer support when it names a support ROLE
+            # (followed by a support-role word), for the same reason as above.
+            r"(technical|customer) support\s+"
+            r"(?:representative|rep|agent|specialist|manager|lead|associate"
+            r"|team|engineer|analyst|coordinator|director|executive|advocate"
+            r"|partner|consultant)",
             r"support engineer",
             r"(help|service) desk",
             r"virtual assistant",
@@ -385,8 +398,12 @@ ROLE_RULES: list[tuple[str, Track, str, re.Pattern[str]]] = [
             r"platform (engineer|engineering|architect|developer)",
             r"(kubernetes|k8s|openshift) (engineer|administrator|admin|developer|specialist)",
             # Legacy PHP mapped DevEx / internal-tools roles to Platform Engineering.
-            r"developer experience",
-            r"developer productivity",
+            # Require a technical-role suffix so "Developer Experience Product
+            # Manager" reaches the Product rule instead of Platform Engineering.
+            r"developer experience(?=\s*(?:engineer|developer|architect|specialist"
+            r"|lead|admin|administrator|analyst|coordinator|consultant|$))",
+            r"developer productivity(?=\s*(?:engineer|developer|architect|specialist"
+            r"|lead|admin|administrator|analyst|coordinator|consultant|$))",
             r"devex engineer",
             r"internal tools engineer",
             r"internal developer platform",
