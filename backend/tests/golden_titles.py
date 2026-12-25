@@ -175,8 +175,8 @@ PRODUCT_AND_QA: list[tuple[str, str]] = [
 UNCATEGORISED: list[tuple[str, str]] = [
     ("", U),
     ("   ", U),
-    ("Network Engineer", U),
-    ("Systems Engineer", U),
+    ("Network Engineer", U),  # legacy PHP said Sysadmin; still too ambiguous for v2
+    ("Systems Engineer", U),  # legacy PHP said Sysadmin; still too ambiguous for v2
     ("Solutions Engineer", U),
     ("Engineering Manager", U),
     ("Customer Success Engineer", U),
@@ -195,6 +195,183 @@ UNCATEGORISED: list[tuple[str, str]] = [
     ("HR Generalist", U),
 ]
 
+# Titles handled specially by the legacy PHP ``mapRoleType()`` (recovered from
+# git history: 8a454ad:backend/helpers.php and
+# 8a454ad:backend/tests/Helpers/HelpersTest.php). Expectations follow the v2 PRD
+# taxonomy, not the old PHP return strings: e.g. "Kubernetes Engineer" is now
+# Platform Engineering, "Senior Web Developer" is Frontend Engineer, and generic
+# "Staff Engineer" / "Network Engineer" stay Uncategorised. Every title is here
+# BEFORE the matching rule change so a regression can never come back.
+LEGACY_PHP_PORT: list[tuple[str, str]] = [
+    # Old hard-block cases (isNonTechRole / mapRoleType regression guards).
+    # Titles already present in other groups (e.g. WordPress Developer,
+    # Technical Recruiter, DevSecOps Engineer) are not repeated here.
+    ("EIT - Civil - Anchorage, AK", U),
+    ("Licensed Civil Engineer - Site Design", U),
+    ("Electrical Engineer - Tonawanda, NY", U),
+    ("Senior Mechanical Engineer", U),
+    ("Process Engineer", U),
+    ("Sales Engineer (Remote, US Based)", U),
+    ("Director of Strategic Accounts", U),
+    ("Senior Account Manager", U),
+    ("Relationship Manager", U),
+    ("Partnerships Manager", U),
+    ("Solutions Consultant", U),
+    ("Customer Success Manager", U),
+    ("Customer Support Specialist", U),
+    ("Oracle Cloud Finance Manager", U),
+    ("SAP Finance Consultant", U),
+    ("Freelance Web Designer", U),
+    ("Senior Graphic Designer", U),
+    ("AI Research Engineer", U),
+    ("Research Scientist, NLP", U),
+    ("Senior Shopify Web Developer", U),
+    ("Senior React Native Developer", U),
+    ("Project Manager", U),
+    ("Operations Specialist", U),
+    ("Staff Engineer", U),  # legacy: Cloud Architect; too generic for v2
+    # Old positive buckets, mapped to the current role names
+    ("Cloud Security Architect", "Security"),
+    ("Ethical Hacker", "Security"),
+    ("Solutions Architect", "Cloud Architect"),
+    ("Cloud Consultant", "Cloud Architect"),
+    ("Developer Experience Engineer", "Platform Engineering"),
+    ("Developer Productivity Engineer", "Platform Engineering"),
+    ("Devex Engineer", "Platform Engineering"),
+    ("Internal Tools Engineer", "Platform Engineering"),
+    ("Java/DevOps Senior Pipelines CI/CD y Docker", "DevOps Engineer"),
+    ("React Engineer", "Frontend Engineer"),
+    ("Senior Web Developer", "Frontend Engineer"),  # legacy: Backend Engineer
+]
+
+# Real titles from the live Remotive API and We Work Remotely RSS feed, hand-
+# reviewed against the PRD v2 taxonomy (L05B / FR-K6, reviewed 2026-12-24).
+# Company prefixes in WWR RSS titles were stripped; all other title text is kept
+# verbatim so these prove robustness against real-world punctuation and noise.
+# Every entry is a human-reviewed label, NOT the classifier output.
+REVIEWED_REAL_TITLES: list[tuple[str, str]] = [
+    ("Senior React Full-stack Developer", "Full-Stack Engineer"),
+    ("Relentlessly Curious Payments Operations Specialist", "Uncategorised"),
+    ("Tech Lead Full-Stack Rails Engineer", "Full-Stack Engineer"),
+    ("Remote Office Assistant", "Uncategorised"),
+    ("Customer Service Representative", "Uncategorised"),
+    ("Inside Sales Contractor", "Uncategorised"),
+    ("Tier III Service Desk Engineer", "Uncategorised"),
+    ("US Remote Patient Care Advocate (Customer Service)", "Uncategorised"),
+    ("Freelance Writer", "Uncategorised"),
+    ("Freelance Copywriter", "Uncategorised"),
+    ("Full-Stack Developer", "Full-Stack Engineer"),
+    ("WordPress Theme & Plugin Developer", "Uncategorised"),
+    ("Senior PHP Developer, AI-assisted (part-time contract)", "Backend Engineer"),
+    ("Motion Designer", "Uncategorised"),
+    ("Python Coding AI Trainer", "Uncategorised"),
+    ("Part Time: Growth & Marketing Manager", "Uncategorised"),
+    ("Head of Marketing & Communications", "Uncategorised"),
+    ("Healthcare Sales Specialist", "Uncategorised"),
+    ("Copy Writer", "Uncategorised"),
+    ("Online English Teacher", "Uncategorised"),
+    ("Customer Onboarding Specialist for Company Incorporations (Full Time)", "Uncategorised"),
+    ("Head of Communications", "Uncategorised"),
+    ("Senior / Staff Threat Intelligence Analyst, Hacks", "Security"),
+    ("Podcast Distribution & Growth Manager", "Uncategorised"),
+    ("Enterprise Sales Development Representative", "Uncategorised"),
+    ("Entry-Level Account Manager", "Uncategorised"),
+    ("Remote Inside Sales", "Uncategorised"),
+    ("Inside Sales - Account Executive", "Uncategorised"),
+    ("Remote Data Entry Clerk", "Uncategorised"),
+    ("Senior Independent AI Engineer / Architect", "AI/ML Engineer"),
+    ("Senior Independent Software Developer ($90-$170/hr)", "Software Engineer"),
+    ("Senior Shopify Developer (Remote + Flexible)", "Uncategorised"),
+    ("FT/PT Remote AI Prompt Engineering & Evaluation - Will Train", "Uncategorised"),
+    ("Sales Development Representative (SDR) – Fintech", "Uncategorised"),  # noqa: RUF001
+    ("Full-Time Video Editor (Remote, Overseas)", "Uncategorised"),
+    (
+        "AI Drama Creative Strategist - $3K-$10K/mo Base + % of Ad Spend + Uncapped Bonuses",
+        "Uncategorised",
+    ),
+    ("Intuit TurboTax, Customer Support Representative (US-REMOTE)", "Uncategorised"),
+    ("Senior Software Engineer", "Software Engineer"),
+    ("Remote Market Mentor (Training)", "Uncategorised"),
+    ("Enterprise Account Executive", "Uncategorised"),
+    ("Technical Support Engineer (Laravel/PHP)", "Uncategorised"),
+    ("Junior Client Accounting Manager", "Uncategorised"),
+    ("Sales Closer", "Uncategorised"),
+    (
+        "Remote Stock & Options Trader: Firm-Funded Account + Coaching (Profit Share)",
+        "Uncategorised",
+    ),
+    ("Remote Forex & Crypto Trader: Firm Capital + 1:1 Coaching (Profit Share)", "Uncategorised"),
+    ("Senior .NET Developer", "Backend Engineer"),
+    ("Community Specialist (Support & Social Media) - Remote", "Uncategorised"),
+    ("Head of Technology", "Uncategorised"),
+    ("Customer Happiness Advocate (Remote - Canada)", "Uncategorised"),
+    ("MSP Mac Help Desk Guru (work from home)", "Uncategorised"),
+    ("Full-Cycle Sales & Success Manager", "Uncategorised"),
+    ("Senior UX Designer", "Uncategorised"),
+    ("FULL TIME: Software Engineer Position - React and Rest", "Software Engineer"),
+    ("Junior Java Software Engineer", "Software Engineer"),
+    ("Payroll Administrator", "Uncategorised"),
+    ("Mortgage Originator - Team Leader - Remote", "Uncategorised"),
+    (
+        "RICE Object Developer/Oracle Database Administrator (System Programmer)",
+        "Software Engineer",
+    ),
+    ("Mortgage Originator NO EXPERIENCE REQUIRED", "Uncategorised"),
+    ("Mortgage Loan Originators", "Uncategorised"),
+    ("Senior Title Processor - Remote", "Uncategorised"),
+    ("Tax Preparation", "Uncategorised"),
+    ("Sr Regulatory Associate", "Uncategorised"),
+    ("Enterprise Sales Representative", "Uncategorised"),
+    ("DevOps Engineer (Remote)", "DevOps Engineer"),
+    ("Senior Manager, Solution Architecture - SEMEA and Israel", "Uncategorised"),
+    ("Senior Network Engineer - 3rd Shift", "Uncategorised"),
+    ("Software Engineer, Marketing AI & Automation", "Software Engineer"),
+    ("Agentic Training Engineer", "Uncategorised"),
+    ("[CONTRACT] Finance Systems Specialist/Lead (Pigment)", "Uncategorised"),
+    ("Cyber Defense Engineer", "Security"),
+    ("Brokerage Intake Specialist (call taker, remote)", "Uncategorised"),
+    ("Client Executive - Phoenix, AZ", "Uncategorised"),
+    ("Sr. Product Manager", "Product Manager"),
+    ("CashFlow Central Program Manager", "Uncategorised"),
+    ("Senior Solutions Architect, Deployment Readiness Engineering - DSX OS", "Cloud Architect"),
+    ("Technical Product Manager (AI) - PromoMats - Commercial Content", "Product Manager"),
+    ("Technical Consultant", "Uncategorised"),
+    ("Principal Program Manager - Migrations", "Uncategorised"),
+    ("Senior Data Engineer", "Data Engineer"),
+    ("Staff Product Manager, Compliance", "Product Manager"),
+    ("Staff Product Designer, AI Automations and Events", "Uncategorised"),
+    ("Staff Product Designer, AI Models", "Uncategorised"),
+    ("Tax Advisory AI Solutions Specialist", "Uncategorised"),
+    ("Systems Engineer - Incident Response Support Team (OVERNIGHT SHIFT)", "Security"),
+    ("System Engineer - Incident Response Support Team", "Security"),
+    ("Digital Product Manager - Site UX (Remote)", "Product Manager"),
+    (
+        "Professional Learning Instructional Designer, Spanish Literacy Curriculum "
+        "(Contractor Position)",
+        "Uncategorised",
+    ),
+    ("Product Designer, Terminal", "Uncategorised"),
+    ("Intermediate Backend Engineer, Pipeline Authoring", "Backend Engineer"),
+    ("Intermediate Backend Engineer, Abuse Engineering", "Backend Engineer"),
+    ("Staff Software Engineer (TS/SCI)", "Software Engineer"),
+    ("Senior Product Designer - Personal Banking", "Uncategorised"),
+    ("Intermediate Backend Engineer", "Backend Engineer"),
+    ("Lakebase Associate Director, Public Sector", "Uncategorised"),
+    ("Screening Manager", "Uncategorised"),
+    ("Lifecycle CRM Lead EU", "Uncategorised"),
+    ("Senior Software Engineer, Core Service Interfaces", "Software Engineer"),
+    ("Senior Creative Specialist", "Uncategorised"),
+    ("Senior Backend Product Software Engineer", "Backend Engineer"),
+    ("VIP Lead, Northeast Asia", "Uncategorised"),
+    ("Technical Program Manager - Business Systems", "Uncategorised"),
+    ("Engineering Manager, Switchboard", "Uncategorised"),
+    ("Assistant VIP Relationship Manager - Western Europe", "Uncategorised"),
+    ("VIP Relationship Manager, Northeast Asia", "Uncategorised"),
+    ("Institution Growth & Business Management Manager", "Uncategorised"),
+    ("Senior Frontend Software Engineer, Consumer Engineering", "Frontend Engineer"),
+    ("Front End Software Engineer, Consumer Engineering", "Frontend Engineer"),
+]
+
 ALL: list[tuple[str, str]] = [
     *REGRESSIONS,
     *ORACLE_IS_NOT_ALWAYS_FINANCE,
@@ -204,6 +381,8 @@ ALL: list[tuple[str, str]] = [
     *DATA_AI,
     *PRODUCT_AND_QA,
     *UNCATEGORISED,
+    *LEGACY_PHP_PORT,
+    *REVIEWED_REAL_TITLES,
 ]
 
 # ── Experience (title-only) ───────────────────────────────────────────────────

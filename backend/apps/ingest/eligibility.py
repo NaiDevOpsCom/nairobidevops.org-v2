@@ -151,12 +151,19 @@ _AMBIGUOUS_PLACE = _rx(_AMBIGUOUS)
 _WORLDWIDE_RX = re.compile(
     r"(?<![a-z0-9])(?:" + _alt(_WORLDWIDE) + r")(?![a-z0-9])(?!\s+(?:in|within|across|from)\b)"
 )
+# Separator tolerated between a negation word and the place it negates, so
+# "Worldwide except: Kenya" (punctuation between "except" and "Kenya") is still
+# recognised as a negation and does not wrongly promise Africa access.
+_SEP = r"[,\s]+"
 _NEGATED_RESTRICTED = re.compile(
     r"(?<![a-z0-9])"
     + _NEGATION
-    + r"(?:\s+"
+    + r"(?:"
+    + _SEP
     + _FILLER
-    + r"){0,3}\s+(?:"
+    + r"){0,3}"
+    + _SEP
+    + r"(?:"
     + _alt(_NON_AFRICAN_RESTRICTED)
     + r")(?![a-z0-9])"
 )
@@ -167,10 +174,13 @@ _REMOTE_WORD = re.compile(
 _NEGATED_AFRICA = re.compile(
     r"(?<![a-z0-9])"
     + _NEGATION
-    + r"(?:\s+"
+    + r"(?:"
+    + _SEP
     + _FILLER
-    + r"){0,3}\s+(?:"
-    + _alt(_AFRICAN_COUNTRIES + _AFRICAN_REGIONS)
+    + r"){0,3}"
+    + _SEP
+    + r"(?:"
+    + _alt(_AFRICAN_COUNTRIES + _AFRICAN_CITIES + _AFRICAN_REGIONS)
     + r")(?![a-z0-9])"
 )
 
@@ -271,12 +281,23 @@ def evaluate(data: EligibilityInput) -> EligibilityResult:
 
     # 3. Only non-African places named
     if loc.restricted and not (loc.africa or loc.worldwide or loc.ambiguous):
+        if desc_worldwide or desc_africa:  # description contradicts the restricted location
+            return EligibilityResult(
+                Eligibility.UNCLEAR,
+                f"{_ev(loc.restricted, 'location')} conflicts with "
+                f"{_ev(desc_worldwide or desc_africa or '', 'description')}",
+            )
         if company.africa:  # African employer but non-African candidates only: odd, do not guess
             return EligibilityResult(Eligibility.UNCLEAR, _ev(loc.restricted, "location"))
         return EligibilityResult(Eligibility.RESTRICTED, _ev(loc.restricted, "location"))
 
     # 4. The location names Africa or an African country
     if loc.africa:
+        if desc_restricted:  # explicit restrictive description conflicts with African location
+            return EligibilityResult(
+                Eligibility.UNCLEAR,
+                f"{_ev(loc.africa, 'location')} conflicts with {_ev(desc_restricted, 'description')}",
+            )
         remote = data.is_remote if data.is_remote is not None else loc.remote
         if remote or loc.africa_is_region:
             return EligibilityResult(Eligibility.OPEN_WORLDWIDE, _ev(loc.africa, "location"))
@@ -298,6 +319,10 @@ def evaluate(data: EligibilityInput) -> EligibilityResult:
         return EligibilityResult(Eligibility.AFRICA_BASED, _ev(company.africa, "company location"))
 
     # 7. The title carries the signal ("SRE - Nairobi", "(Worldwide)")
+    if title.negated_africa:  # the African place named in the title is excluded
+        return EligibilityResult(
+            Eligibility.UNCLEAR, _ev(title.negated_africa, "title") + " (excluded)"
+        )
     if title.africa:
         remote = data.is_remote if data.is_remote is not None else title.remote
         label = (

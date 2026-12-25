@@ -132,6 +132,42 @@ def test_title_signals() -> None:
     assert label(title="Platform Engineer (USA)") == UN  # titles never make a job Restricted
 
 
+def test_negation_with_punctuation_is_still_a_negation() -> None:
+    # Punctuation between the negation and the African place must not bypass it.
+    assert label(location="Worldwide except: Kenya") == UN
+    assert label(location="Worldwide except: Kenya", is_remote=True) == UN
+    assert label(location="Not available, in Nigeria") == UN
+
+
+def test_negated_africa_city_is_unclear() -> None:
+    # City-level African exclusions must be recognized as negations, not treated
+    # as African eligibility signals.
+    assert label(location="Worldwide except Nairobi") == UN
+    assert label(location="Worldwide except: Nairobi") == UN
+    assert label(location="DevOps Engineer - Worldwide except Lagos") == UN
+    assert label(title="DevOps Engineer - Worldwide except Lagos") == UN
+
+
+def test_restricted_location_conflicts_with_worldwide_description() -> None:
+    # Location says restricted but the description explicitly says worldwide: conflict.
+    result = evaluate(
+        EligibilityInput(location="USA only", description="We hire worldwide and offer equity.")
+    )
+    assert result.label == UN and "conflicts" in result.evidence
+
+
+def test_african_location_conflicts_with_restrictive_description() -> None:
+    # Location names Africa but the description restricts to a non-African country: conflict.
+    result = evaluate(EligibilityInput(location="Kenya", description="US residents only."))
+    assert result.label == UN and "conflicts" in result.evidence
+
+
+def test_negated_africa_in_title_is_unclear() -> None:
+    # An African place named in the title but excluded by a negation is Unclear.
+    assert label(title="DevOps Engineer - Worldwide except Kenya") == UN
+    assert label(title="DevOps Engineer - Worldwide except: Kenya") == UN
+
+
 def test_description_is_a_weaker_second_opinion() -> None:
     assert label(location="Remote", description="We hire globally and offer equity.") == OW
     assert label(location="Remote", description="Open to candidates based in Africa.") == OW

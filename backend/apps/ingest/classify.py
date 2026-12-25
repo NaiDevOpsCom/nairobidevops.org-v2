@@ -64,7 +64,19 @@ _SPACES = re.compile(r"\s+")
 
 def normalize_title(title: str) -> str:
     """Lowercase, fold accents, turn punctuation into spaces. ``Full-Stack`` -> ``full stack``."""
-    text = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode("ascii").lower()
+    # Convert Unicode punctuation/symbol separators to spaces BEFORE ASCII folding so an
+    # em/en dash or similar does not glue two words together (e.g. "DevOps—Engineer" must
+    # not become one unclassifiable token). The intentional + # . & are preserved.
+    preserved = set("+#.&")
+    chars: list[str] = []
+    for ch in title:
+        category = unicodedata.category(ch)
+        if (category.startswith("P") or category.startswith("S")) and ch not in preserved:
+            chars.append(" ")
+        else:
+            chars.append(ch)
+    text = "".join(chars)
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii").lower()
     text = text.replace("&", " and ")
     text = _SEPARATORS.sub(" ", text)
     text = _STRAY_DOT.sub(" ", text)
@@ -121,7 +133,7 @@ BLOCK_RULES: list[tuple[str, re.Pattern[str]]] = [
         "non_software_engineering",
         _rx(
             r"(civil|electrical|mechanical|chemical|structural|mining|petroleum|geotechnical"
-            r"|biomedical|hvac|marine|aerospace|automotive|manufacturing|industrial) "
+            r"|biomedical|hvac|marine|aerospace|automotive|manufacturing|industrial|process) "
             r"(engineer|engineering|technician|designer|drafter|supervisor)",
         ),
     ),
@@ -133,6 +145,10 @@ BLOCK_RULES: list[tuple[str, re.Pattern[str]]] = [
             r"business development",
             r"account(s)? (executive|manager|director|representative|rep|associate|lead)",
             r"(technical|key|strategic|enterprise|customer) account\w*",
+            r"relationship manager",
+            r"partnerships",
+            r"solutions? consultant",
+            r"client executive",
             r"account",
             r"bdr",
             r"revenue",
@@ -145,6 +161,9 @@ BLOCK_RULES: list[tuple[str, re.Pattern[str]]] = [
             r"vice president",
             r"vp",
             r"svp",
+            # "Head of ..." is not blocked here: "Head of DevOps"/"Head of Platform
+            # Engineering" must still reach their keyword rules. Explicitly
+            # nontechnical head roles fall through to the default (Uncategorised).
             r"chief",
             r"ceo",
             r"cto",
@@ -176,6 +195,11 @@ BLOCK_RULES: list[tuple[str, re.Pattern[str]]] = [
             r"auditor",
             r"actuar\w*",
             r"sap",
+            r"trader\w*",
+            r"mortgage (originator|loan|processor|underwriter|broker)",
+            r"tax (preparation|advisory|preparer|advisor|specialist)",
+            r"brokerage intake",
+            r"regulatory (associate|analyst|specialist|manager|affairs)",
             # Bare "Oracle" is also an employer (OCI roles are real DevOps jobs);
             # only the ERP/finance flavours are blocked.
             r"oracle (erp|financials?|finance|fusion|ebs|hcm|scm|epm|apps|functional|techno)",
@@ -195,10 +219,15 @@ BLOCK_RULES: list[tuple[str, re.Pattern[str]]] = [
     (
         "marketing_and_content",
         _rx(
-            r"marketing",
+            # Do not block engineering titles that merely mention a marketing
+            # domain (e.g. "Software Engineer, Marketing AI & Automation").
+            r"marketing (manager|lead|director|specialist|coordinator|analyst|associate"
+            r"|executive|operations|communications|content|growth)",
             r"seo",
-            r"copywriter",
+            r"copy ?writer",
+            r"freelance writer",
             r"content (writer|creator|strategist|manager)",
+            r"(growth|creative) (manager|specialist|strategist)",
             r"social media",
             r"community manager",
             r"public relations",
@@ -217,6 +246,8 @@ BLOCK_RULES: list[tuple[str, re.Pattern[str]]] = [
             r"data annotat\w*",
             r"annotator",
             r"ai trainer",
+            r"ai prompt",
+            r"agentic training",
             r"data label\w*",
             r"data entry",
         ),
@@ -244,9 +275,33 @@ BLOCK_RULES: list[tuple[str, re.Pattern[str]]] = [
             r"warehouse",
             r"cashier",
             r"receptionist",
-            r"customer (service|success|support) (representative|rep|agent|associate)",
+            # Only block customer X when it is a support ROLE (followed by a
+            # support-role word), so engineering titles that mention customer
+            # support as a product domain (e.g. "Software Engineer, Customer
+            # Support Platform") are not wrongly hidden. Bare customer roles
+            # still fall through to ``Uncategorised`` via the default.
+            r"customer (service|success|support|onboarding|happiness)\s+"
+            r"(?:representative|rep|agent|specialist|manager|lead|associate"
+            r"|team|engineer|analyst|coordinator|director|executive|advocate"
+            r"|partner|consultant)",
+            # Only block technical/customer support when it names a support ROLE
+            # (followed by a support-role word), for the same reason as above.
+            r"(technical|customer) support\s+"
+            r"(?:representative|rep|agent|specialist|manager|lead|associate"
+            r"|team|engineer|analyst|coordinator|director|executive|advocate"
+            r"|partner|consultant)",
+            r"support engineer",
+            r"(help|service) desk",
             r"virtual assistant",
             r"administrative assistant",
+            r"office assistant",
+            r"project manager",
+            r"program manager",
+            r"engineering manager",
+            r"screening manager",
+            r"title processor",
+            r"crm (lead|manager|specialist|analyst|administrator)",
+            r"vip (lead|relationship)",
             r"data entry",
             r"translator",
         ),
@@ -271,6 +326,8 @@ ROLE_RULES: list[tuple[str, Track, str, re.Pattern[str]]] = [
             r"(cyber ?security|information security|appsec|infosec)",
             r"pen ?test\w*",
             r"penetration test\w*",
+            r"ethical hacker\w*",
+            r"cyber ?defen[cs]e (engineer|analyst|architect|specialist)",
             r"(red|blue|purple) team\w*",
             r"offensive security",
             r"(detection|incident response|threat|vulnerability|malware) "
@@ -340,6 +397,16 @@ ROLE_RULES: list[tuple[str, Track, str, re.Pattern[str]]] = [
         _rx(
             r"platform (engineer|engineering|architect|developer)",
             r"(kubernetes|k8s|openshift) (engineer|administrator|admin|developer|specialist)",
+            # Legacy PHP mapped DevEx / internal-tools roles to Platform Engineering.
+            # Require a technical-role suffix so "Developer Experience Product
+            # Manager" reaches the Product rule instead of Platform Engineering.
+            r"developer experience(?=\s*(?:engineer|developer|architect|specialist"
+            r"|lead|admin|administrator|analyst|coordinator|consultant|$))",
+            r"developer productivity(?=\s*(?:engineer|developer|architect|specialist"
+            r"|lead|admin|administrator|analyst|coordinator|consultant|$))",
+            r"devex engineer",
+            r"internal tools engineer",
+            r"internal developer platform",
         ),
     ),
     (
@@ -348,7 +415,8 @@ ROLE_RULES: list[tuple[str, Track, str, re.Pattern[str]]] = [
         "Cloud Architect",
         _rx(
             r"(cloud|aws|azure|gcp|google cloud|infrastructure) (solutions? )?architect",
-            r"(cloud |aws |azure |gcp )solutions? architect",
+            r"solutions? architect",
+            r"(cloud|aws|azure|gcp) consultant",
         ),
     ),
     (

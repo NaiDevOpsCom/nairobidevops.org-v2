@@ -81,6 +81,8 @@ npm-debug.log*
 
 # Ignore local-only files
 *.localqodana.sarif.json
+# Security issue plan (contains unreviewed security gaps; see tools/github-issues/README-security.md)
+tools/github-issues/security-plan.json
 
 # ===== AI Workspace — local-only (provisioned per developer, not committed) =====
 .ai/

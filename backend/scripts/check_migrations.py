@@ -17,10 +17,16 @@ import re
 import sys
 from pathlib import Path
 
-OPERATIONS = re.compile(r"migrations\.(RemoveField|DeleteModel|RenameField|RenameModel)\(")
+OPERATIONS = re.compile(
+    r"migrations\.(RemoveField|DeleteModel|RenameField|RenameModel|AlterModelTable)\("
+)
 RAW_SQL = re.compile(
     r"\b(DROP\s+(COLUMN|TABLE)|RENAME\s+(COLUMN|TABLE|TO)|CHANGE\s+COLUMN)\b", re.IGNORECASE
 )
+# ``CHANGE old_name new_name ...`` without the COLUMN keyword is rare in Django
+# migrations (RenameField is caught by OPERATIONS above) and a fully optional
+# COLUMN would flag the English word "change" in docstrings, so COLUMN stays
+# required here to keep the gate free of false positives.
 ALLOW = re.compile(r"^\s*#\s*allow-contract:\s*\S+", re.MULTILINE)
 
 

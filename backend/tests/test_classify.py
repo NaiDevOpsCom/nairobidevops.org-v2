@@ -33,10 +33,45 @@ def test_golden_accuracy_meets_the_prd_bar() -> None:
     assert hits / len(golden.ALL) > 0.95
 
 
+def test_reviewed_real_titles_have_valid_labels_and_no_duplicates() -> None:
+    valid_roles = {UNCATEGORISED, *(role for _, _, role, _ in ROLE_RULES)}
+    keys = [t.strip().lower() for t, _ in golden.REVIEWED_REAL_TITLES]
+    assert len(keys) == len(set(keys)), "duplicate reviewed real titles"
+    for title, label in golden.REVIEWED_REAL_TITLES:
+        assert title.strip(), "empty reviewed title"
+        assert label in valid_roles, f"{title!r} has an unknown reviewed role {label!r}"
+
+
+def test_at_least_100_real_titles_are_hand_reviewed() -> None:
+    """PRD FR-K6 and L05B acceptance: 100 real titles with reviewed labels."""
+    assert len(golden.REVIEWED_REAL_TITLES) >= 100
+
+
 def test_block_list_is_checked_before_any_positive_rule() -> None:
     for title in ("Sales Engineer - DevOps tooling", "Director of Site Reliability Engineering"):
         result = classify_role(title)
         assert result.role_type == UNCATEGORISED and result.rule.startswith("block:")
+
+
+def test_customer_support_block_requires_support_role() -> None:
+    # customer X is only blocked when it names a support ROLE, so engineering
+    # titles that mention customer support as a product domain are not hidden.
+    result = classify_role("Software Engineer - Customer Support Platform")
+    assert result.role_type == "Software Engineer", result
+    # Support roles are still blocked.
+    assert classify_role("Customer Support Specialist").role_type == UNCATEGORISED
+    assert classify_role("Customer Success Manager").role_type == UNCATEGORISED
+    assert classify_role("Customer Happiness Advocate").role_type == UNCATEGORISED
+
+
+def test_devex_requires_technical_role_suffix() -> None:
+    # developer experience / productivity followed by a non-technical role must
+    # not claim Platform Engineering before the Product rule.
+    assert classify_role("Developer Experience Product Manager").role_type == "Product Manager"
+    assert classify_role("Developer Productivity Product Manager").role_type == "Product Manager"
+    # Technical suffixes still map to Platform Engineering.
+    assert classify_role("Developer Experience Engineer").role_type == "Platform Engineering"
+    assert classify_role("Developer Productivity Engineer").role_type == "Platform Engineering"
 
 
 def test_default_is_uncategorised_never_a_devops_role() -> None:
