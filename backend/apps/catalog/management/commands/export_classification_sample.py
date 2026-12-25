@@ -136,6 +136,7 @@ class Command(BaseCommand):
         if limit < 1:
             raise CommandError("--limit must be a positive integer")
         sources: list[str] = options["sources"] or list(DEFAULT_SOURCES)
+        source_set = set(sources)
 
         postings = Prefetch("postings", queryset=Posting.objects.select_related("source"))
         queryset = (
@@ -144,20 +145,24 @@ class Command(BaseCommand):
             .order_by("first_seen", "id")
             .prefetch_related(postings)
         )
-        jobs_with_sources: list[tuple[Job, list[str]]] = [
-            (
-                job,
-                sorted(
-                    {
-                        posting.source.slug
-                        for posting in job.postings.all()
-                        if posting.source.slug in sources
-                    }
-                ),
-            )
-            for job in queryset
-        ]
-        rows = sample_rows(jobs_with_sources, limit)
+
+        def jobs_with_sources() -> Iterable[tuple[Job, list[str]]]:
+            # Iterate the ordered queryset in bounded batches so we never materialise
+            # the whole table; sample_rows stops consuming once ``limit`` unique titles
+            # are collected.
+            for job in queryset.iterator(chunk_size=100):
+                yield (
+                    job,
+                    sorted(
+                        {
+                            posting.source.slug
+                            for posting in job.postings.all()
+                            if posting.source.slug in source_set
+                        }
+                    ),
+                )
+
+        rows = sample_rows(jobs_with_sources(), limit)
         text = rows_to_csv(rows)
         output: str = options["output"]
         if output:

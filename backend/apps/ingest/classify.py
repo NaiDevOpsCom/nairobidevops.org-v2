@@ -64,7 +64,19 @@ _SPACES = re.compile(r"\s+")
 
 def normalize_title(title: str) -> str:
     """Lowercase, fold accents, turn punctuation into spaces. ``Full-Stack`` -> ``full stack``."""
-    text = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode("ascii").lower()
+    # Convert Unicode punctuation/symbol separators to spaces BEFORE ASCII folding so an
+    # em/en dash or similar does not glue two words together (e.g. "DevOps—Engineer" must
+    # not become one unclassifiable token). The intentional + # . & are preserved.
+    preserved = set("+#.&")
+    chars: list[str] = []
+    for ch in title:
+        category = unicodedata.category(ch)
+        if (category.startswith("P") or category.startswith("S")) and ch not in preserved:
+            chars.append(" ")
+        else:
+            chars.append(ch)
+    text = "".join(chars)
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii").lower()
     text = text.replace("&", " and ")
     text = _SEPARATORS.sub(" ", text)
     text = _STRAY_DOT.sub(" ", text)
@@ -149,7 +161,9 @@ BLOCK_RULES: list[tuple[str, re.Pattern[str]]] = [
             r"vice president",
             r"vp",
             r"svp",
-            r"head of",
+            # "Head of ..." is not blocked here: "Head of DevOps"/"Head of Platform
+            # Engineering" must still reach their keyword rules. Explicitly
+            # nontechnical head roles fall through to the default (Uncategorised).
             r"chief",
             r"ceo",
             r"cto",

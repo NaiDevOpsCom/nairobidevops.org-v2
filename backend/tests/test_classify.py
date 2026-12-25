@@ -42,10 +42,6 @@ def test_reviewed_real_titles_have_valid_labels_and_no_duplicates() -> None:
         assert label in valid_roles, f"{title!r} has an unknown reviewed role {label!r}"
 
 
-@pytest.mark.skipif(
-    len(golden.REVIEWED_REAL_TITLES) < 100,
-    reason="L05B / FR-K6: awaiting live Remotive + WWR syncs (L07, L08, L10) and hand review",
-)
 def test_at_least_100_real_titles_are_hand_reviewed() -> None:
     """PRD FR-K6 and L05B acceptance: 100 real titles with reviewed labels."""
     assert len(golden.REVIEWED_REAL_TITLES) >= 100
