@@ -7,5 +7,9 @@ PyMySQL>=1.1,<2
 # Needed by PyMySQL for MySQL 8 caching_sha2_password. Check it has a wheel
 # compatible with the host's glibc in a scratch venv before relying on it.
 cryptography
-# Added later, after a wheel check on the host (Task Plan L7, L10):
-#   httpx, pydantic, lxml, PyYAML
+# Added after the wheel check on the host (Task Plan L7, L10); PyYAML wheel
+# proven installable on this host (issue #510 unblocked).
+httpx>=0.27,<0.30
+pydantic>=2.10,<3
+PyYAML>=6.0.1,<7
+# lxml is still pending a separate wheel check.

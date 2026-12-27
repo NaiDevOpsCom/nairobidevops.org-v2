@@ -1,0 +1,26 @@
+# Source configuration for Remotive (api_json).
+# One fetch budget unit per HTTP request; Remotive allows 4 fetches/day, so
+# daily_fetch_limit is 4 and the scheduler may use 3 (1 reserved for retry/manual).
+# See backend/apps/sources/budget.py and issue #533 (L07A).
+slug: remotive
+name: Remotive
+kind: api_json
+runner: cpanel
+schedule: "0 8,13,18 * * *"
+daily_fetch_limit: 4
+freshness_limit_hours: 9
+urls:
+  - "https://remotive.com/api/remote-jobs"
+response_key: jobs
+field_map:
+  title: title
+  company: company_name
+  location: candidate_required_location
+  url: url
+  description: description
+  posted_at: publication_date
+complete_snapshot: true
+attribution: "via Remotive"
+affiliate_url: "https://remotive.com/"
+terms_url: "https://remotive.com/terms"
+robots_result: "allowed"
