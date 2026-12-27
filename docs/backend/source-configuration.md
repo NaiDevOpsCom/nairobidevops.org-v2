@@ -8,6 +8,22 @@ Companion documents: System Design v2.1 section 5, Task Plan v3.1 L7, PRD v4.1 s
 
 ---
 
+## 0. Who this document is for (target audience)
+
+This document is written for **contributors** who want to add, change, or remove a job source on the backend.
+
+| Audience | What to read |
+|---|---|
+| **Adding a new source** | Sections 1, 3, 4, 6. You only need to create one YAML file — no Python changes for common kinds. |
+| **Editing an existing source** | Sections 2, 3, 6. Edit `backend/sources/<slug>.yml`, then run `sync_sources --check` and `sync_sources`. |
+| **Reviewing a source PR** | Sections 1, 3, 5, 8. Verify the schema validates, health fields are untouched, and `--check` passes in CI. |
+| **Troubleshooting loads** | Sections 5, 7, 9. The loader, robots recording, and the quality gate. |
+| **Extending the loader/schema** | All sections, plus `backend/apps/sources/schemas.py` and `backend/apps/sources/management/commands/sync_sources.py`. |
+
+**Prerequisites:** Python 3.12, the backend virtualenv (`backend/.venv`), Django settings loaded (`DJANGO_SETTINGS_MODULE=config.settings.local`). MySQL is only needed for the command (DB-backed) tests — schema validation and `--check` work without it.
+
+---
+
 ## 1. Purpose
 
 Adding a new job source must **never** touch pipeline or collector code. Each source is described by exactly one YAML file in `backend/sources/<slug>.yml`. For the common kinds (RSS, Greenhouse, Lever, Ashby, …) no custom adapter is required at all.
@@ -126,16 +142,60 @@ Behaviour:
 
 The command accepts `--check` for CI so a malformed config fails the gate before any fetch happens — satisfying the acceptance criterion *"A malformed config is rejected before any fetch"*.
 
-## 6. Adding a new source (the acceptance criterion)
+## 6. Contributor guide: adding / editing / removing a source
 
-To add a generic-kind source, create only `backend/sources/<new-slug>.yml` following the schema in section 3, then run:
+The acceptance criterion for L07A: **adding a generic-kind source needs only a YAML file.** No collector code, no pipeline code, no migration.
 
-```bash
-python manage.py sync_sources --check    # validate, no writes
-python manage.py sync_sources            # upsert into the Source table
-```
+### 6.1 Add a new source
 
-No collector code, no pipeline code, no migration is required for common kinds. The source row is created with `health=ok`, `enabled=true`, and the loader never touches its health fields.
+1. Create `backend/sources/<new-slug>.yml` (slug lowercase alphanumeric with single hyphens, e.g. `wellfound`).
+2. Fill in the schema fields from section 3. Copy the shape of `remotive.yml` (api_json) or `weworkremotely.yml` (rss) as a template.
+3. Validate without writing anything:
+
+   ```bash
+   DJANGO_SETTINGS_MODULE=config.settings.local \
+   python manage.py sync_sources --check
+   ```
+
+   This exits non-zero on any error (invalid YAML, unknown kind, missing `urls`, duplicate slug, …) and performs no writes.
+4. Upsert into the `Source` table:
+
+   ```bash
+   DJANGO_SETTINGS_MODULE=config.settings.local \
+   python manage.py sync_sources
+   ```
+
+   The row is created with `health=ok`, `enabled=true`. Health/runtime fields (`health`, `last_success_at`, `robots_checked_at`, `robots_result`) are never touched by a normal sync.
+
+### 6.2 Edit an existing source
+
+1. Edit `backend/sources/<slug>.yml`.
+2. Run `sync_sources --check`, then `sync_sources`. The loader updates the row in place; no duplicate rows are created because `slug` is unique.
+
+### 6.3 Remove a source
+
+1. Delete `backend/sources/<slug>.yml`.
+2. Run `sync_sources`. The loader only creates/updates rows present in YAML; it does **not** delete `Source` rows (a source may still have historical postings). Deactivate it manually if needed:
+
+   ```bash
+   DJANGO_SETTINGS_MODULE=config.settings.local \
+   python manage.py shell -c "
+   from apps.catalog.models import Source
+   Source.objects.filter(slug='<slug>').update(enabled=False)
+   "
+   ```
+
+### 6.4 Pull-request checklist (for reviewers)
+
+- [ ] New/edited YAML validates with `sync_sources --check` (CI gate).
+- [ ] `slug` is lowercase alphanumeric with single hyphens and unique across files.
+- [ ] `kind` is one of `api_json`, `rss`, `greenhouse`, `lever`, `ashby`, `jsonld`, `html_selectors`, `playwright`.
+- [ ] `runner` is `cpanel` or `actions`.
+- [ ] `response_key` is present when `kind == api_json`.
+- [ ] `urls` is non-empty.
+- [ ] `sync_sources` does not overwrite pre-set health fields (see test `test_sync_sources_never_overwrites_health_fields`).
+- [ ] `ruff check`, `ruff format --check`, and `mypy --strict` pass.
+- [ ] `docs/backend/source-configuration.md` updated if the schema changed.
 
 ## 7. Recording robots.txt and terms checks
 
