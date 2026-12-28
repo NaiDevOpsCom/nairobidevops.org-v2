@@ -109,6 +109,11 @@ jobs:
       - name: Determine version bump
         id: bump
         if: steps.verify-merge.outputs.result == 'true'
+        # github.* context is injected via env (least privilege) rather than
+        # interpolated directly into the run script, to avoid script injection.
+        env:
+          MANUAL_BUMP: ${{ github.event.inputs.bump }}
+          MANUAL_VER: ${{ github.event.inputs.version }}
         run: |
           LAST_TAG=$(git tag --sort=-version:refname | head -1)
           echo "last_tag=${LAST_TAG:-none}" >> "$GITHUB_OUTPUT"
@@ -126,9 +131,6 @@ jobs:
           echo "changelog_range=${RANGE}" >> "$GITHUB_OUTPUT"
 
           # Manual override takes priority
-          MANUAL_BUMP="${{ github.event.inputs.bump }}"
-          MANUAL_VER="${{ github.event.inputs.version }}"
-
           if [ -n "$MANUAL_VER" ]; then
             echo "bump=manual" >> "$GITHUB_OUTPUT"
             echo "manual_version=${MANUAL_VER}" >> "$GITHUB_OUTPUT"
@@ -197,6 +199,9 @@ jobs:
         if: steps.verify-merge.outputs.result == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # github.repository is injected via env rather than interpolated into
+          # the run script, to avoid script injection.
+          REPO: ${{ github.repository }}
         run: |
           V="${{ steps.semver.outputs.new_version }}"
           TAG_EXISTS=false
@@ -206,7 +211,7 @@ jobs:
             TAG_EXISTS=true
           fi
 
-          if gh release view "v${V}" --repo "${{ github.repository }}" > /dev/null 2>&1; then
+          if gh release view "v${V}" --repo "$REPO" > /dev/null 2>&1; then
             RELEASE_EXISTS=true
           fi
 
@@ -410,9 +415,12 @@ jobs:
         # continue-on-error: branch protection may reject a direct push to main;
         # the git tag and GitHub Release (below) are the critical artefacts.
         continue-on-error: true
+        # github.* context is injected via env rather than interpolated into the
+        # run script, to avoid script injection.
+        env:
+          REF: ${{ github.ref }}
         run: |
           # Detect which branch triggered the release
-          REF="${{ github.ref }}"
           if [[ "$REF" == refs/heads/hotfix/* ]]; then
             # Extract branch name from refs/heads/hotfix/... format
             TARGET_BRANCH="${REF#refs/heads/}"
@@ -433,9 +441,13 @@ jobs:
         if: steps.guard.outputs.skip == 'false'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # github.* context is injected via env rather than interpolated into
+          # the run script, to avoid script injection.
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
         run: |
           gh release create "v${{ steps.semver.outputs.new_version }}" \
-            --repo "${{ github.repository }}" \
+            --repo "$REPO" \
             --title "v${{ steps.semver.outputs.new_version }}" \
             --notes-file .release-notes.md \
-            --target "${{ github.sha }}"
+            --target "$SHA"

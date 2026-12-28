@@ -37,7 +37,7 @@ def increment(model: type[models.Model], lookup: dict[str, Any], field: str, by:
     values.append(by)
     placeholders = ", ".join(["%s"] * len(columns))
     sql = (
-        f"INSERT INTO {quote(opts.db_table)} ({', '.join(columns)}) "  # noqa: S608 - identifiers are quoted model metadata
+        f"INSERT INTO {quote(opts.db_table)} ({', '.join(columns)}) "  # noqa: S608 - identifiers are quoted model metadata  # nosec B608
         f"VALUES ({placeholders}) "
         f"ON DUPLICATE KEY UPDATE {counter} = {counter} + %s"
     )

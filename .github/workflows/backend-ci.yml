@@ -20,14 +20,14 @@ on:
   # `changes` job decides instead, and a job skipped by `if` counts as passed.
   pull_request:
     branches:
-      - main
       - pre-staging
+      - main
       # Integration branch for the backend rewrite. Remove once it has merged.
       - feat/jobpage01
   push:
     branches:
-      - main
       - pre-staging
+      - main
     paths:
       - "backend/**"
       - "tools/github-issues/**"
@@ -166,9 +166,6 @@ jobs:
       # uses Automatic Analysis; docs/quality-gates.md describes the switch.
       - name: Tests with coverage (pytest on MySQL)
         run: make coverage
-
-      - name: Dependencies (pip check, pip-audit)
-        run: make check-deps
 
       - name: Django system check
         run: make check

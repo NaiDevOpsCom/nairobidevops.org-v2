@@ -9,6 +9,10 @@ updates:
     # .github/workflows/security-validation.yml instead.
     schedule:
       interval: "weekly"
+    # Wait a week before proposing updates to newly published package versions,
+    # so malicious or unstable releases have time to be flagged.
+    cooldown:
+      days: 7
     open-pull-requests-limit: 10
     labels:
       - "dependencies"
@@ -120,6 +124,9 @@ updates:
     target-branch: "pre-staging"
     schedule:
       interval: "monthly"
+    # Wait a week before proposing updates to newly published package versions.
+    cooldown:
+      days: 7
     open-pull-requests-limit: 5
     labels:
       - "dependencies"
@@ -141,6 +148,9 @@ updates:
     target-branch: "pre-staging"
     schedule:
       interval: "weekly"
+    # Wait a week before proposing updates to newly published package versions.
+    cooldown:
+      days: 7
     open-pull-requests-limit: 5
     labels:
       - "dependencies"

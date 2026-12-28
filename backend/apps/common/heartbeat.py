@@ -17,7 +17,11 @@ def ping(url_env: str, suffix: str = "") -> None:
     if not url.startswith("https://"):
         logger.warning("heartbeat %s ignored: URL must be https", url_env)
         return
+    # The URL is read from an env var and validated to start with `https://`
+    # before reaching this call, so it cannot target `file://` or other local
+    # schemes. Keep urllib (no extra dependency) and mark this line as an
+    # accepted, audited risk.
     try:
-        urllib.request.urlopen(url.rstrip("/") + suffix, timeout=10)  # noqa: S310
+        urllib.request.urlopen(url.rstrip("/") + suffix, timeout=10)  # noqa: S310  # nosemgrep  # nosec B310
     except Exception:
         logger.warning("heartbeat ping failed for %s", url_env)

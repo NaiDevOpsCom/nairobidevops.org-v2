@@ -1,0 +1,7 @@
+# Semgrep configuration for nairobidevops.org-v2.
+# Pins the default ruleset so local scans (`semgrep scan`) and any CI/MCP scan
+# evaluate the same rules. Add repo-specific rules under `rules:` as needed.
+#
+# Docs: https://semgrep.dev/docs/semgrep-yaml
+import:
+  - p/default

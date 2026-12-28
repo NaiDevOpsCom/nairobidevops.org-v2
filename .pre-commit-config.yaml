@@ -35,3 +35,18 @@ repos:
         pass_filenames: false
         # Run quietly: only output on validation failure.
         verbose: false
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.24.0
+    hooks:
+      - id: gitleaks
+        name: gitleaks secrets detection
+        entry: gitleaks detect --source . --config .gitleaks.toml --exit-code 0 --verbose
+        language: system
+        files: ^.*
+        pass_filenames: false
+        # Runs with --exit-code 0 so pre-commit never blocks a commit on the
+        # scan itself; findings are surfaced in CI instead. Remove --exit-code 0
+        # once the team wants gitleaks to block local commits on secrets.
+        always_run: true
+        verbose: true

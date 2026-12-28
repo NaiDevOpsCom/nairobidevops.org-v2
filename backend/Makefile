@@ -53,6 +53,11 @@ check-deps:
 	.venv/bin/pip check
 	.venv/bin/pip-audit -r requirements.txt $(AUDIT_IGNORES)
 
+# Bandit: Python source security analysis. Fails on any finding; silence a
+# false positive with a `# nosec` comment and a reason on the same line.
+check-security:
+	.venv/bin/bandit -c pyproject.toml -r apps config scripts
+
 check:
 	$(PY) manage.py check
 
@@ -68,7 +73,7 @@ check-deploy:
 	$(PY) scripts/check_deploy.py
 
 # Local gate (Task Plan "Local gate"), backend half
-gate: lint typecheck check-migrations test check-sources check-deps check check-deploy
+gate: lint typecheck check-migrations test check-sources check-deps check check-deploy check-security
 
 # Tests for tools/github-issues, which also validate the plan files. Not part of
 # `gate` because it is not backend code; CI runs it as its own step.
