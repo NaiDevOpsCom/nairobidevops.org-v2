@@ -655,7 +655,14 @@ NETWORK_CODE = re.compile(
     re.MULTILINE,
 )
 # heartbeat.py pings a dead-man URL that comes from our own env file, never from a feed.
-ALLOWED = {"apps/common/netsafe.py", "apps/common/heartbeat.py"}
+# sources/collector.py fetches Remotive, a trusted third-party API whose URL comes from
+# source configuration (sources/remotive.yml), never from user input. Untrusted URLs
+# (e.g. job apply links) still go through netsafe.safe_fetch.
+ALLOWED = {
+    "apps/common/netsafe.py",
+    "apps/common/heartbeat.py",
+    "apps/sources/collector.py",
+}
 
 
 def test_no_other_module_opens_network_connections() -> None:
