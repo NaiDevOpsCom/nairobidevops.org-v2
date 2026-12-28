@@ -4,7 +4,7 @@ PIP ?= .venv/bin/pip
 AUDIT_IGNORES := $(addprefix --ignore-vuln ,$(shell grep -Eo '^[A-Za-z0-9-]+' pip-audit-ignore.txt))
 
 .PHONY: venv install run migrate check-setup test coverage test-tools lint typecheck \
-	check check-migrations check-deps check-deploy gate compile
+	check check-migrations check-deps check-deploy gate compile check-sources
 
 venv:
 	python3.12 -m venv .venv

@@ -123,6 +123,10 @@ class Command(BaseCommand):
         synced = 0
         # Wrap the upserts in a single transaction so a database failure partway
         # through cannot leave some sources committed while others are not.
+        # Per-source status lines are buffered and written only after the
+        # transaction commits successfully, so a rollback never leaves output
+        # claiming rows were created when they were not.
+        messages: list[str] = []
         with transaction.atomic():
             for _path, config in configs:
                 defaults = config.model_dump_for_source()
@@ -132,11 +136,13 @@ class Command(BaseCommand):
                 )
                 synced += 1
                 verb = "created" if created else "updated"
-                self.stdout.write(
+                messages.append(
                     f"source {config.slug}: {verb} "
                     f"(kind={config.kind}, runner={config.runner}, "
                     f"limit={config.daily_fetch_limit}/day)"
                 )
+        for message in messages:
+            self.stdout.write(message)
 
         if record_robots:
             self._record_robots(configs)

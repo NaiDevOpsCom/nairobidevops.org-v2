@@ -201,7 +201,7 @@ class TestSyncSourcesCommand:
             url="https://remotive.com/robots.txt",
             status=200,
             headers={},
-            body=b"User-agent: *\nDisallow: /admin\n",
+            body=b"User-agent: *\nDisallow: /api\n",
             redirects=0,
         )
 

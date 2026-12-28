@@ -1,5 +1,5 @@
-# Pre-commit hooks: run checks concurrently and stay silent on success, so
-# errors are caught locally before they reach the CI gate (`make gate`).
+# Pre-commit hooks: run checks and stay silent on success, so errors are caught
+# locally before they reach the CI gate (`make gate`).
 # Install once:  pre-commit install
 # Run manually:  pre-commit run --all-files
 #
@@ -14,21 +14,24 @@ repos:
         args: [--line-length=100]
       - id: ruff-format
 
-  - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.16.1
-    hooks:
-      - id: mypy
-        additional_dependencies: [django-stubs]
-        args: [--strict, --config-file=backend/pyproject.toml]
-        files: ^backend/(apps|config|tests)/.*\.py$
-
   - repo: local
     hooks:
+      - id: mypy
+        name: mypy strict typecheck
+        entry: backend/.venv/bin/mypy
+        language: system
+        files: ^backend/.*\.py$
+        args: [--strict, --config-file=backend/pyproject.toml]
+        pass_filenames: false
+        # Runs against the already-provisioned backend/.venv so all project
+        # dependencies (pydantic, django-stubs, ...) are available for type
+        # checking. Mirrors `make typecheck`.
+
       - id: sync-sources-check
         name: sync_sources --check (validate source YAML, no writes)
         entry: bash -c 'cd backend && DJANGO_SETTINGS_MODULE=config.settings.local .venv/bin/python manage.py sync_sources --check --sources-dir sources'
         language: system
-        files: ^backend/sources/.*\.ya?ml$|^backend/apps/sources/schemas\.py$
+        files: ^backend/sources/.*\.ya?ml$|^backend/apps/sources/schemas\.py$|^backend/apps/sources/management/commands/sync_sources\.py$
         pass_filenames: false
         # Run quietly: only output on validation failure.
         verbose: false
