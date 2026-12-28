@@ -1,0 +1,42 @@
+{
+  "job-count": 3,
+  "total-job-count": 3,
+  "jobs": [
+    {
+      "id": 2091220,
+      "url": "https://remotive.com/remote-jobs/finance/relentlessly-curious-payments-operations-specialist-2091220",
+      "title": "Relentlessly Curious Payments Operations Specialist",
+      "company_name": "YNAB",
+      "category": "Finance",
+      "tags": ["accounting", "payroll"],
+      "job_type": "full_time",
+      "publication_date": "2026-12-17T08:53:56",
+      "candidate_required_location": "USA",
+      "salary": "$75k - $95k",
+      "description": "<p>YNAB is a fintech company.</p>"
+    },
+    {
+      "id": 2069746,
+      "url": "https://remotive.com/remote-jobs/software-development/tech-lead-full-stack-rails-engineer-2069746",
+      "title": "Tech Lead Full-Stack Rails Engineer",
+      "company_name": "Mitre Media",
+      "category": "Software Development",
+      "tags": ["ruby/rails", "postgresql"],
+      "job_type": "full_time",
+      "publication_date": "2026-12-14T20:34:41",
+      "candidate_required_location": "USA, Canada",
+      "salary": "$130k - $180k",
+      "description": "<p>Mitre Media builds Rails applications.</p>"
+    },
+    {
+      "url": "https://remotive.com/remote-jobs/finance/truncated-record-999999",
+      "title": null,
+      "company_name": null,
+      "category": "Finance",
+      "job_type": "full_time",
+      "publication_date": "not-a-date",
+      "candidate_required_location": "USA",
+      "description": "<p>This record is truncated and missing required fields.</p>"
+    }
+  ]
+}
