@@ -26,9 +26,18 @@ This document is written for **contributors** who want to add, change, or remove
 
 ## 1. Purpose
 
-Adding a new job source must **never** touch pipeline or collector code. Each source is described by exactly one YAML file in `backend/sources/<slug>.yml`. For the common kinds (RSS, Greenhouse, Lever, Ashby, …) no custom adapter is required at all.
+Adding a new job source is described by exactly one YAML file in
+`backend/sources/<slug>.yml`. For the common kinds (RSS, Greenhouse, Lever,
+Ashby, …) no custom collector or pipeline adapter is required *once a generic
+collector exists that reads these configs*. This PR (L07A, issue #533) builds
+the foundation: the validated schema, the YAML files for the two launch
+sources, and the `sync_sources` loader that syncs source metadata into the
+`catalog.Source` table. A collector that consumes the YAML to fetch and map
+jobs is a follow-on (L07C and later).
 
-The `catalog.Source` database table holds runtime/health fields; the YAML holds how to fetch and map the response. A validated loader (`sync_sources`) syncs the YAML into the `Source` row without ever overwriting health fields.
+The `catalog.Source` database table holds runtime/health fields; the YAML holds
+how to fetch and map the response. A validated loader (`sync_sources`) syncs
+the YAML into the `Source` row without ever overwriting health fields.
 
 ## 2. Where each field lives
 
@@ -137,10 +146,16 @@ Behaviour:
 1. Reads every `*.yml` / `*.yaml` in `backend/sources/` (sorted).
 2. Parses YAML and validates each against `SourceConfig`.
 3. Detects duplicate slugs across files.
-4. On any error: prints all errors, raises `CommandError`, performs **no writes**.
-5. Otherwise: `Source.objects.update_or_create(slug=..., defaults={...})` writing only the non-health fields, then reports created/updated per source.
+4. On a **config error** (bad YAML, schema violation, duplicate slug): prints
+   all errors, raises `CommandError`, performs **no writes**.
+5. Otherwise: upserts every source row in a single database transaction
+   (`update_or_create`, writing only the non-health fields), then reports
+   created/updated per source. A database failure partway through rolls back
+   the whole batch, so sources are never left half-committed.
 
-The command accepts `--check` for CI so a malformed config fails the gate before any fetch happens — satisfying the acceptance criterion *"A malformed config is rejected before any fetch"*.
+The command accepts `--check` for CI so a malformed config fails the gate
+before any fetch happens — satisfying the acceptance criterion *"A malformed
+config is rejected before any fetch"*.
 
 ## 6. Contributor guide: adding / editing / removing a source
 
@@ -197,15 +212,23 @@ The acceptance criterion for L07A: **adding a generic-kind source needs only a Y
 - [ ] `ruff check`, `ruff format --check`, and `mypy --strict` pass.
 - [ ] `docs/backend/source-configuration.md` updated if the schema changed.
 
-## 7. Recording robots.txt and terms checks
+## 7. Recording robots.txt checks
 
-For each launch source, `terms_url` and a `robots_result` are stored on the YAML. Run:
+For each launch source, `terms_url` is stored on the YAML as metadata, and
+`robots_result` is populated by actually fetching `robots.txt`. Run:
 
 ```bash
 python manage.py sync_sources --record-robots
 ```
 
-to fetch each source's `robots.txt` and record `robots_checked_at` + `robots_result` on the `Source` row. Network failures are recorded as an error string so the check is still reflected; the command never fails on a robots problem.
+to fetch each source's `robots.txt` and record `robots_checked_at` +
+`robots_result` on the `Source` row. Network failures are recorded as an error
+string so the check attempt is still reflected; the command never fails on a
+robots problem.
+
+**No live terms-page check is performed.** `terms_url` is stored as-is for
+reference/auditing only; `--record-robots` checks `robots.txt`, not the terms
+page.
 
 ## 8. Tests
 

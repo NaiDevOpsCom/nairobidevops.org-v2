@@ -156,6 +156,9 @@ jobs:
       - name: Type check (mypy)
         run: make typecheck
 
+      - name: Validate source configs (sync_sources --check, L07A)
+        run: make check-sources
+
       - name: Migrations (makemigrations --check, expand-only)
         run: make check-migrations
 

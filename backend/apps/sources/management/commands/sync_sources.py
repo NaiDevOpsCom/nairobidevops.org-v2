@@ -25,6 +25,7 @@ from urllib.parse import urlparse
 import httpx
 import yaml
 from django.core.management.base import BaseCommand, CommandError, CommandParser
+from django.db import transaction
 from django.utils import timezone
 
 from apps.catalog.models import Source
@@ -82,7 +83,7 @@ class Command(BaseCommand):
         for path in yaml_files:
             try:
                 raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-            except OSError as exc:
+            except (OSError, UnicodeDecodeError) as exc:
                 errors.append(f"{path.name}: cannot read file: {exc}")
                 continue
             except yaml.YAMLError as exc:
@@ -119,19 +120,22 @@ class Command(BaseCommand):
             return
 
         synced = 0
-        for _path, config in configs:
-            defaults = config.model_dump_for_source()
-            _, created = Source.objects.update_or_create(
-                slug=config.slug,
-                defaults=defaults,
-            )
-            synced += 1
-            verb = "created" if created else "updated"
-            self.stdout.write(
-                f"source {config.slug}: {verb} "
-                f"(kind={config.kind}, runner={config.runner}, "
-                f"limit={config.daily_fetch_limit}/day)"
-            )
+        # Wrap the upserts in a single transaction so a database failure partway
+        # through cannot leave some sources committed while others are not.
+        with transaction.atomic():
+            for _path, config in configs:
+                defaults = config.model_dump_for_source()
+                _, created = Source.objects.update_or_create(
+                    slug=config.slug,
+                    defaults=defaults,
+                )
+                synced += 1
+                verb = "created" if created else "updated"
+                self.stdout.write(
+                    f"source {config.slug}: {verb} "
+                    f"(kind={config.kind}, runner={config.runner}, "
+                    f"limit={config.daily_fetch_limit}/day)"
+                )
 
         if record_robots:
             self._record_robots(configs)

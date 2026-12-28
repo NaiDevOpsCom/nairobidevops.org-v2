@@ -1,0 +1,34 @@
+# Pre-commit hooks: run checks concurrently and stay silent on success, so
+# errors are caught locally before they reach the CI gate (`make gate`).
+# Install once:  pre-commit install
+# Run manually:  pre-commit run --all-files
+#
+# Mirrors the backend Makefile gate: ruff lint/format, mypy strict typecheck,
+# and the L07A source-config validation (`sync_sources --check`).
+
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.11.6
+    hooks:
+      - id: ruff-check
+        args: [--line-length=100]
+      - id: ruff-format
+
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v1.16.1
+    hooks:
+      - id: mypy
+        additional_dependencies: [django-stubs]
+        args: [--strict, --config-file=backend/pyproject.toml]
+        files: ^backend/(apps|config|tests)/.*\.py$
+
+  - repo: local
+    hooks:
+      - id: sync-sources-check
+        name: sync_sources --check (validate source YAML, no writes)
+        entry: bash -c 'cd backend && DJANGO_SETTINGS_MODULE=config.settings.local .venv/bin/python manage.py sync_sources --check --sources-dir sources'
+        language: system
+        files: ^backend/sources/.*\.ya?ml$|^backend/apps/sources/schemas\.py$
+        pass_filenames: false
+        # Run quietly: only output on validation failure.
+        verbose: false
