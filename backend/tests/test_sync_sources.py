@@ -12,6 +12,7 @@ from django.core.management.base import CommandError
 from pydantic import ValidationError
 
 from apps.catalog.models import Source
+from apps.common.netsafe import FetchResult
 from apps.sources.schemas import SourceConfig
 
 VALID_CONFIG = {
@@ -191,15 +192,18 @@ class TestSyncSourcesCommand:
         with pytest.raises(CommandError):
             call_command("sync_sources", "--sources-dir", str(sources_dir))
 
-    @patch("apps.sources.management.commands.sync_sources.httpx.Client")
-    def test_sync_sources_record_robots(self, mock_client_cls: Mock, tmp_path: Path) -> None:
+    @patch("apps.sources.management.commands.sync_sources.safe_fetch")
+    def test_sync_sources_record_robots(self, mock_safe_fetch: Mock, tmp_path: Path) -> None:
         sources_dir = _write_sources(tmp_path, {"remotive.yml": VALID_CONFIG})
         call_command("sync_sources", "--sources-dir", str(sources_dir))
 
-        mock_client = mock_client_cls.return_value.__enter__.return_value
-        mock_response = mock_client.get.return_value
-        mock_response.status_code = 200
-        mock_response.text = "User-agent: *\nDisallow: /admin\n"
+        mock_safe_fetch.return_value = FetchResult(
+            url="https://remotive.com/robots.txt",
+            status=200,
+            headers={},
+            body=b"User-agent: *\nDisallow: /admin\n",
+            redirects=0,
+        )
 
         call_command("sync_sources", "--record-robots", "--sources-dir", str(sources_dir))
 

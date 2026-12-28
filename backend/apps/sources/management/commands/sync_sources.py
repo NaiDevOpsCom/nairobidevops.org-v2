@@ -22,13 +22,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-import httpx
 import yaml
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.db import transaction
 from django.utils import timezone
+from pydantic import HttpUrl
 
 from apps.catalog.models import Source
+from apps.common.netsafe import FetchError, safe_fetch
 from apps.sources.schemas import SourceConfig
 
 DEFAULT_SOURCES_DIR_NAME = "sources"
@@ -151,35 +152,36 @@ class Command(BaseCommand):
         string so the source row still reflects that a check was attempted.
         """
         now = timezone.now()
-        client = httpx.Client(timeout=httpx.Timeout(5.0), follow_redirects=True)
-        try:
-            for _path, config in configs:
-                source = Source.objects.filter(slug=config.slug).first()
-                if source is None:
-                    continue
-                result = self._check_robots(client, str(config.urls[0]))
-                source.robots_checked_at = now
-                source.robots_result = result
-                source.save(update_fields=["robots_checked_at", "robots_result"])
-                self.stdout.write(f"robots {config.slug}: {result}")
-        finally:
-            client.close()
+        for _path, config in configs:
+            source = Source.objects.filter(slug=config.slug).first()
+            if source is None:
+                continue
+            result = self._check_robots(config.urls[0])
+            source.robots_checked_at = now
+            source.robots_result = result
+            source.save(update_fields=["robots_checked_at", "robots_result"])
+            self.stdout.write(f"robots {config.slug}: {result}")
 
     @staticmethod
-    def _check_robots(client: httpx.Client, url: str) -> str:
-        parsed = urlparse(url)
+    def _check_robots(url: HttpUrl) -> str:
+        """Fetch ``url``'s robots.txt via :func:`netsafe.safe_fetch`.
+
+        Returns ``allowed``, ``disallowed``, ``not found (N)`` or an error
+        string. Never raises: :class:`FetchError` is caught and reported.
+        """
+        parsed = urlparse(str(url))
         robots_url = f"{parsed.scheme}://{parsed.netloc}/robots.txt"
         try:
-            response = client.get(robots_url)
-        except Exception as exc:  # httpx.RequestError, etc.
+            result = safe_fetch(robots_url)
+        except FetchError as exc:
             return f"error: {exc}"
-        body = response.text or ""
+        if result.status >= 400:
+            return f"not found ({result.status})"
+        body = result.body.decode("utf-8", errors="replace") or ""
         path = parsed.path or "/"
         disallowed = any(
             line.strip().lower().startswith("disallow:")
             and path.startswith(line.strip().split(":", 1)[1].strip() or "/")
             for line in body.splitlines()
         )
-        if response.status_code >= 400:
-            return f"not found ({response.status_code})"
         return "disallowed" if disallowed else "allowed"
