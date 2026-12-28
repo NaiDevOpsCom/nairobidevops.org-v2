@@ -49,3 +49,9 @@ allow-dependencies-licenses:
   # the D3 ecosystem and is accepted as low-risk for front-end tooling.
   # Track for removal: evaluate recharts alternatives that drop victory-vendor.
   - "pkg:npm/victory-vendor@37.4.1"
+  # typing-extensions@4.16.0 — transitive dependency of pydantic, added for
+  # L07A source-config schema validation (backend/requirements.in). Reports
+  # license "PSF-2.0", which is not in allow-licenses. PSF-2.0 is a
+  # permissive open-source license and is accepted as low-risk for the
+  # backend. Track for removal if pydantic stops depending on it.
+  - "pkg:pypi/typing-extensions@4.16.0"

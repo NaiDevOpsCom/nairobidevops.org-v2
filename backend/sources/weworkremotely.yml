@@ -1,0 +1,17 @@
+# Source configuration for We Work Remotely (rss).
+# RSS is a rolling-window feed: jobs never expire by absence, so complete_snapshot
+# is false. See backend/apps/sources/budget.py and issue #533 (L07A).
+slug: weworkremotely
+name: We Work Remotely
+kind: rss
+runner: cpanel
+schedule: "0 6,12,18 * * *"
+daily_fetch_limit: 12
+freshness_limit_hours: 7
+urls:
+  - "https://weworkremotely.com/remote-jobs.rss"
+complete_snapshot: false
+attribution: "via We Work Remotely"
+affiliate_url: "https://weworkremotely.com/"
+terms_url: "https://weworkremotely.com/terms"
+robots_result: "allowed"

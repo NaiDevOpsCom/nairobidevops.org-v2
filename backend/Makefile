@@ -4,7 +4,7 @@ PIP ?= .venv/bin/pip
 AUDIT_IGNORES := $(addprefix --ignore-vuln ,$(shell grep -Eo '^[A-Za-z0-9-]+' pip-audit-ignore.txt))
 
 .PHONY: venv install run migrate check-setup test coverage test-tools lint typecheck \
-	check check-migrations check-deps check-deploy gate compile
+	check check-migrations check-deps check-deploy gate compile check-sources
 
 venv:
 	python3.12 -m venv .venv
@@ -56,6 +56,11 @@ check-deps:
 check:
 	$(PY) manage.py check
 
+# Validate every source YAML file without writing to the database (L07A).
+# Malformed configs fail this check before any fetch happens.
+check-sources:
+	$(PY) manage.py sync_sources --check
+
 # Production settings must load and pass Django's deploy checks. The script
 # (scripts/check_deploy.py) allows only the warnings staged in deliberately, and
 # generates a throwaway secret key when none is configured.
@@ -63,7 +68,7 @@ check-deploy:
 	$(PY) scripts/check_deploy.py
 
 # Local gate (Task Plan "Local gate"), backend half
-gate: lint typecheck check-migrations test check-deps check check-deploy
+gate: lint typecheck check-migrations test check-sources check-deps check check-deploy
 
 # Tests for tools/github-issues, which also validate the plan files. Not part of
 # `gate` because it is not backend code; CI runs it as its own step.
