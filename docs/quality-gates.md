@@ -13,6 +13,12 @@ backend, the two hosted analysers and dependency updates.
 | SonarCloud | Automatic Analysis on every PR and on `main` | Quality gate passes and there are **no open issues** on the code the phase touched |
 | Codacy | On every PR | "Up to standards" |
 | Dependencies | Dependabot PRs, each running the gates above | No open security update older than the limits below |
+| Security scans | `.github/workflows/security.yml` (parallel jobs) and local `.security/scripts/` | npm audit/lockfile-lint, pip-audit, Bandit, Semgrep, Gitleaks, Trivy, Dependency Review and CodeQL pass under the thresholds in [`.security/SECURITY-POLICY.md`](../.security/SECURITY-POLICY.md); SARIF/results are uploaded |
+
+Security scanner configuration, local scan commands, scanner-to-directory
+coverage and accepted-risk rules are centralized in
+[`.security/`](../.security/README.md). The existing backend dependency policy
+below remains authoritative for `pip-audit` entries.
 
 ## Marking a phase done
 

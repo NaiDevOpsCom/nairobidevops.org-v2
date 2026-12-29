@@ -114,6 +114,7 @@ make gate        # everything below, in this order
 | `make test` | `pytest` on MySQL |
 | `make coverage` | The same run, plus a coverage table and `coverage.xml` for Sonar. Not part of `gate`; CI runs it instead of `make test` |
 | `make check-deps` | `pip check`, `pip-audit` (exceptions in `pip-audit-ignore.txt`; policy in [`docs/quality-gates.md`](../docs/quality-gates.md)) |
+| `make check-security` | Bandit SAST with [`../.security/bandit.yaml`](../.security/bandit.yaml) (policy in [`../.security/SECURITY-POLICY.md`](../.security/SECURITY-POLICY.md)) |
 | `make check` | `manage.py check` |
 | `make check-deploy` | `manage.py check --deploy` with production settings (`scripts/check_deploy.py`) |
 

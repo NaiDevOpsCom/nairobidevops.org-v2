@@ -1,0 +1,34 @@
+# Semgrep project rules for nairobidevops.org-v2.
+#
+# Semgrep's local configuration format requires a top-level `rules:` list.
+# The shared `p/default` ruleset cannot be imported from a local config file
+# with this version of Semgrep (1.190.0), so local scripts and CI pass both
+# configurations explicitly:
+#
+#   semgrep scan --config p/default --config .security/semgrep.yml .
+#
+# Keep this file limited to narrow, high-confidence rules for patterns that
+# matter to this repository. Do not copy the default ruleset into it.
+# Policy and severity handling: .security/SECURITY-POLICY.md.
+
+rules:
+  - id: project-python-no-requests-verify-false
+    languages: [python]
+    severity: ERROR
+    message: >-
+      TLS certificate verification is disabled (verify=False). Remove
+      verify=False or justify it with an explicit exception in
+      .security/SECURITY-POLICY.md before merging.
+    pattern-either:
+      - pattern: requests.$METHOD(..., verify=False, ...)
+      - pattern: httpx.$METHOD(..., verify=False, ...)
+
+  - id: project-python-no-subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: >-
+      subprocess called with shell=True. Pass an argument list instead to avoid
+      shell interpretation of untrusted input.
+    pattern-either:
+      - pattern: subprocess.$FUNC(..., shell=True, ...)
+      - pattern: subprocess.Popen(..., shell=True, ...)

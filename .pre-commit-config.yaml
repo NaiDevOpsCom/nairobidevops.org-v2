@@ -41,7 +41,7 @@ repos:
     hooks:
       - id: gitleaks
         name: gitleaks secrets detection
-        entry: gitleaks detect --source . --config .gitleaks.toml --exit-code 0 --verbose
+        entry: gitleaks detect --source . --config .security/gitleaks.toml --exit-code 0 --verbose
         language: system
         files: ^.*
         pass_filenames: false

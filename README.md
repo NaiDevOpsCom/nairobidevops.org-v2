@@ -89,6 +89,8 @@ Most project documentation is located in the root-level [`docs/`](./docs/) direc
 | [Sitemap Guide](./docs/frontend/SITEMAP-GUIDE.md)                                     | Sitemap & robots.txt automation                   |
 | [Cloudinary Integration](./docs/frontend/cloudinary-implementation.md)                | Image proxy architecture                          |
 | [Security Overview](./docs/frontend/security/README.md)                               | Security architecture index                       |
+| [Security Scanning Configuration](./.security/README.md)                              | Central scanner configs and local scan commands   |
+| [Security Scanning Policy](./.security/SECURITY-POLICY.md)                             | Scanner thresholds, exceptions and baseline rules |
 | [Browser Security Headers](./docs/frontend/security/browser-security-headers.md)      | HTTP header details                               |
 | [Content Security Policy](./docs/frontend/security/content-security-policy.md)        | CSP configuration                                 |
 | [Supply Chain Security](./docs/frontend/security/dependency-supply-chain-security.md) | Dependabot & deps                                 |
@@ -224,7 +226,7 @@ Run from `backend/`:
 make gate
 ```
 
-This runs Ruff lint and format checks, mypy (strict), pytest, Django system checks, migration drift and expand-only checks, `pip check`, and `pip-audit`.
+This runs Ruff lint and format checks, mypy (strict), pytest, Django system checks, migration drift and expand-only checks, `pip check`, `pip-audit`, and Bandit.
 
 A production-settings deploy check needs a real secret key. Three warnings are expected and deliberate until their rollout stages: `W005` (HSTS include-subdomains), `W021` (HSTS preload), and `W008` (SSL redirect, left to Apache/Cloudflare until Passenger behavior is confirmed). See [`backend/README.md`](./backend/README.md) for details.
 

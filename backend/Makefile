@@ -55,8 +55,9 @@ check-deps:
 
 # Bandit: Python source security analysis. Fails on any finding; silence a
 # false positive with a `# nosec` comment and a reason on the same line.
+# Scanner config lives in .security/bandit.yaml (policy: .security/SECURITY-POLICY.md).
 check-security:
-	.venv/bin/bandit -c pyproject.toml -r apps config scripts
+	.venv/bin/bandit -c ../.security/bandit.yaml -r apps config scripts
 
 check:
 	$(PY) manage.py check

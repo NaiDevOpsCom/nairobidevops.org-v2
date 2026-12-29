@@ -36,22 +36,6 @@ omit = ["apps/*/migrations/*"]  # generated
 [tool.coverage.report]
 exclude_also = ["if TYPE_CHECKING:"]
 
-[tool.bandit]
-# Python security linter. Mirrors the ruff exclusions: generated files,
-# the venv, tests and migrations are not scanned.
-exclude = [
-    ".venv",
-    "staticfiles",
-    "apps/*/migrations",
-    "tests",
-    "manage.py",
-]
-# B104: hardcoded bind address to all network interfaces.
-# B108: hardcoded tmp directory.
-# Both are reviewed case-by-case; a finding needs a `# nosec` comment with
-# a reason instead of being added here.
-skip = ["B104", "B108"]
-
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "config.settings.local"
 pythonpath = ["."]

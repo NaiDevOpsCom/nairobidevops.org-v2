@@ -1,0 +1,50 @@
+# Gitleaks 8.24.0 configuration: secrets detection.
+#
+# Scans git history and the working tree for secrets (API keys, passwords,
+# tokens, private keys, etc.). The built-in gitleaks rule set is extended so
+# project-specific false positives are allowlisted narrowly rather than by
+# disabling rules.
+#
+# Policy, allowlist review and exception ownership: .security/SECURITY-POLICY.md.
+# Local usage: .security/scripts/scan-all.sh or
+#   gitleaks detect --source . --config .security/gitleaks.toml
+
+title = "nairobidevops.org-v2 gitleaks configuration"
+
+[extend]
+# Keep the full built-in ruleset. Add rules or allowlist entries only when a
+# verified false positive cannot be fixed by changing the fixture/docs instead.
+useDefault = true
+
+[allowlist]
+description = "Documented placeholders, demo URLs and generated/vendor files"
+# Match the whole finding line for the placeholder expressions below.
+regexTarget = "line"
+regexes = [
+  # Example values in .env.example and docs for real configuration keys.
+  '''(?i)\b(?:CLD_CLOUD_NAME|CLD_API_KEY|PROXY_API_TOKEN|REMOTE_USER|REMOTE_HOST|REMOTE_PORT|DB_HOST|DB_NAME|DB_USER|DB_PASSWORD|MAIL_SERVER|MAIL_PORT|MAIL_USERNAME|MAIL_PASSWORD|NOTIFICATION_EMAIL|MAIL_FROM)\s*[:=]\s*["']?(?:example|placeholder|your-.*-here|changeme|replace_me)["']?''',
+  # Documentation and placeholder secret values.
+  '''(?i)(?:your_secret_key_here|replace_with_actual_secret|changeme|example_secret|dummy_token|placeholder_api_key)''',
+  # Public demo URLs that carry no credentials.
+  '''(?i)https?://(?:ik\.imagekit\.io|res\.cloudinary\.com)/demo/''',
+  # SonarCloud project key in sonar-project.properties is a public identifier,
+  # not a credential. Scoped to that exact line so a token on another line
+  # (sonar.token, etc.) is still detected.
+  '''(?m)^sonar\.projectKey=[A-Za-z0-9_.-]+$''',
+]
+# Generated, vendored, test-fixture and lockfile/ignore-list paths. These files
+# either cannot contain application credentials or are reviewed in another
+# security gate (npm audit / pip-audit).
+paths = [
+  '''(^|/)\.venv/''',
+  '''(^|/)node_modules/''',
+  '''(^|/)dist/''',
+  '''(^|/)build/''',
+  '''(^|/)\.next/''',
+  '''(^|/)(?:__pycache__|staticfiles)/''',
+  '''(^|/)apps/[^/]+/migrations/''',
+  '''(^|/)graphify-out/''',
+  '''(^|/)pip-audit-ignore\.txt$''',
+  '''(^|/)package-lock\.json$''',
+  '''(^|/)requirements(?:-dev)?\.txt$''',
+]

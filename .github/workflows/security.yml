@@ -19,6 +19,11 @@
 # Scheduled/periodic scanning lives in dependency-audit-schedule.yml so that a
 # registry outage never blocks a merge.
 #
+# Shared scanner configs live in .security/ and are referenced explicitly by
+# the jobs below; policy and exception rules are in .security/SECURITY-POLICY.md.
+# Local equivalents: .security/scripts/scan-frontend.sh, scan-backend.sh and
+# scan-all.sh.
+#
 # Third-party actions are pinned to immutable commit SHAs. Dependabot keeps
 # them updated via the "github-actions" package-ecosystem in dependabot.yml.
 
@@ -65,6 +70,8 @@ jobs:
     name: Frontend npm audit
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: frontend
@@ -157,6 +164,8 @@ jobs:
     name: Backend pip-audit
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: backend
@@ -192,6 +201,8 @@ jobs:
     name: Bandit Python SAST
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: backend
@@ -214,8 +225,8 @@ jobs:
       - name: Run bandit
         id: bandit
         run: |
-          echo "🔍 Running Bandit Python security analysis..."
-          .venv/bin/bandit -c pyproject.toml -r apps config scripts
+          echo "🔍 Running Bandit Python security analysis (.security/bandit.yaml)..."
+          .venv/bin/bandit -c ../.security/bandit.yaml -r apps config scripts
           echo "status=passed" >> "$GITHUB_OUTPUT"
 
   # ------------------------------------------------------------------
@@ -226,6 +237,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      contents: read
       security-events: write
     steps:
       - name: Checkout repository
@@ -233,17 +245,85 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Run Semgrep
-        uses: returntocorp/semgrep-action@v1.63.0
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          config: .semgrep.yaml
-          workload: lightweight
-          # Upload results to the Security tab as SARIF.
-          sarif-output: semgrep-results.sarif
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Semgrep
+        run: python -m pip install --disable-pip-version-check "semgrep==1.190.0"
+
+      - name: Run Semgrep (p/default + .security/semgrep.yml)
+        id: semgrep
+        run: |
+          set +e
+          semgrep scan \
+            --config p/default \
+            --config "$GITHUB_WORKSPACE/.security/semgrep.yml" \
+            --sarif \
+            --output semgrep-results.sarif \
+            --metrics=off \
+            --quiet \
+            "$GITHUB_WORKSPACE"
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::Semgrep scan failed with exit code $rc"
+            exit "$rc"
+          fi
+          if [ ! -s semgrep-results.sarif ]; then
+            echo "::error::Semgrep did not produce semgrep-results.sarif"
+            exit 1
+          fi
+          # Policy: unsuppressed WARNING/ERROR findings block; INFO/note and
+          # in-source-suppressed findings are reported only.
+          node - <<'NODE'
+          const fs = require("fs");
+          const sarif = JSON.parse(fs.readFileSync("semgrep-results.sarif", "utf8"));
+          const blocking = [];
+          let suppressed = 0;
+          let informational = 0;
+          for (const run of sarif.runs || []) {
+            const rules = new Map(
+              ((run.tool && run.tool.driver && run.tool.driver.rules) || []).map((rule) => [rule.id, rule]),
+            );
+            for (const result of run.results || []) {
+              if (Array.isArray(result.suppressions) && result.suppressions.length > 0) {
+                suppressed += 1;
+                continue;
+              }
+              const rule = rules.get(result.ruleId);
+              const level = String(
+                result.level ||
+                  (rule && rule.defaultConfiguration && rule.defaultConfiguration.level) ||
+                  "warning",
+              ).toLowerCase();
+              if (level === "error" || level === "warning") {
+                blocking.push(result);
+              } else {
+                informational += 1;
+              }
+            }
+          }
+          if (blocking.length > 0) {
+            console.error(
+              `::error::Semgrep found ${blocking.length} blocking finding(s) (WARNING/ERROR); ` +
+                `${informational} informational, ${suppressed} suppressed.`,
+            );
+            for (const result of blocking.slice(0, 20)) {
+              const location = (result.locations && result.locations[0] && result.locations[0].physicalLocation) || {};
+              const uri = (location.artifactLocation && location.artifactLocation.uri) || "?";
+              const line = (location.region && location.region.startLine) || "?";
+              console.error(`  - ${result.ruleId || "semgrep"} ${uri}:${line}`);
+            }
+            process.exit(1);
+          }
+          console.log(`Semgrep passed: ${blocking.length} blocking, ${informational} informational, ${suppressed} suppressed.`);
+          NODE
 
       - name: Upload Semgrep results to Security tab
         if: always()
-        uses: github/codeql-action/upload-sarif@3a120049a00b5b851c50b0cf39877d6057bf7c2a # v4.0.0
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: semgrep-results.sarif
 
@@ -264,58 +344,56 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install gitleaks (skip if already installed)
-        id: install-gitleaks
+      - name: Install gitleaks v8.24.0 (checksum verified)
         run: |
-          if command -v gitleaks >/dev/null 2>&1; then
-            echo "gitleaks already installed: $(gitleaks --version)"
-            echo "installed=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "gitleaks not found on PATH; installing from release..."
           curl -sSfL \
             "https://github.com/gitleaks/gitleaks/releases/download/v8.24.0/gitleaks_8.24.0_linux_x64.tar.gz" \
             -o /tmp/gitleaks.tar.gz
-          tar -xzf /tmp/gitleaks.tar.gz -C /tmp
+          echo "cb49b7de5ee986510fe8666ca0273a6cc15eb82571f2f14832c9e8920751f3a4  /tmp/gitleaks.tar.gz" \
+            | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
           chmod +x /tmp/gitleaks
           sudo mv /tmp/gitleaks /usr/local/bin/gitleaks
-          echo "installed=false" >> "$GITHUB_OUTPUT"
+          gitleaks version
 
-      - name: Run gitleaks detect
+      - name: Run gitleaks detect (.security/gitleaks.toml)
         id: gitleaks-detect
         run: |
+          set +e
           gitleaks detect \
             --source . \
-            --config .gitleaks.toml \
+            --config .security/gitleaks.toml \
             --report-format sarif \
             --report-path gitleaks-results.sarif \
-            --exit-code 0 \
-            --verbose || true
-
-      - name: Upload gitleaks results to Security tab
-        if: always()
-        uses: github/codeql-action/upload-sarif@3a120049a00b5b851c50b0cf39877d6057bf7c2a # v4.0.0
-        with:
-          sarif_file: gitleaks-results.sarif
-
-      - name: Fail on secrets found
-        if: always()
-        run: |
-          if [ -f gitleaks-results.sarif ]; then
-            findings="$(node -e "
-              const fs = require('fs');
-              const data = JSON.parse(fs.readFileSync('gitleaks-results.sarif', 'utf8'));
-              const runs = data.runs || [];
+            --redact \
+            --exit-code 1 \
+            --verbose
+          rc=$?
+          set -e
+          if [ -s gitleaks-results.sarif ]; then
+            findings="$(node -e '
+              const fs = require("fs");
+              const data = JSON.parse(fs.readFileSync("gitleaks-results.sarif", "utf8"));
               let total = 0;
-              for (const run of runs) { total += (run.results || []).length; }
+              for (const run of data.runs || []) total += (run.results || []).length;
               console.log(total);
-            ") 2>/dev/null || echo 0"
+            ')" || { echo "::error::Could not parse gitleaks SARIF report"; exit 1; }
             if [ "$findings" -gt 0 ]; then
               echo "::error::gitleaks found ${findings} secret(s). Remove the secret before merging."
               exit 1
             fi
           fi
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::gitleaks scan failed with exit code ${rc} (config or scanner error)."
+            exit "$rc"
+          fi
           echo "No secrets found."
+
+      - name: Upload gitleaks results to Security tab
+        if: always()
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: gitleaks-results.sarif
 
   # ------------------------------------------------------------------
   # All: Trivy filesystem / IaC scan (runs in parallel)
@@ -325,6 +403,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      contents: read
       security-events: write
     steps:
       - name: Checkout repository
@@ -332,52 +411,102 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Run Trivy filesystem scan
-        uses: aquasecurity/trivy-action@02da0020a95705b4198d799c2e42eec6d854bb7c # v1.23.0
+      - name: Get current date
+        id: date
+        run: echo "date=$(date +'%Y-%m-%d')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Trivy vulnerability DB
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          scan-type: 'fs'
-          scan-ref: '.'
-          # Vendor/dependency directories are excluded: their advisories are
-          # covered by pip-audit (backend) and npm audit (frontend). Trivy
-          # still catches issues in project code, config and IaC files.
-          skip-dirs: 'node_modules,.venv,dist,build,.next,.cache,__pycache__,staticfiles,apps/*/migrations'
-          skip-files: 'package-lock.json,requirements.txt,requirements-dev.txt,pip-audit-ignore.txt'
-          severity: 'HIGH,CRITICAL'
-          format: 'sarif'
-          output: 'trivy-results.sarif'
+          path: ~/.cache/trivy
+          key: trivy-db-${{ runner.os }}-${{ steps.date.outputs.date }}
+          restore-keys: |
+            trivy-db-${{ runner.os }}-
+
+      - name: Install Trivy v0.70.0
+        uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+        with:
+          version: v0.70.0
+          cache: true
+
+      - name: Run Trivy filesystem scan (.security/trivy.yaml)
+        run: |
+          # Config controls scanners, skip-dirs/skip-files, severity HIGH+CRITICAL,
+          # exit-code 1, and .security/trivyignore.
+          trivy \
+            --config .security/trivy.yaml \
+            fs . \
+            --format sarif \
+            --output trivy-results.sarif
 
       - name: Upload Trivy results to Security tab
         if: always()
-        uses: github/codeql-action/upload-sarif@3a120049a00b5b851c50b0cf39877d6057bf7c2a # v4.0.0
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: 'trivy-results.sarif'
 
   # ------------------------------------------------------------------
   # All: OSV-Scanner independent cross-check (optional, non-blocking)
   # ------------------------------------------------------------------
+  # Failure semantics: installing the binary (download/checksum/move) runs
+  # without `continue-on-error`, so an install failure fails the job. The scan
+  # step below is intentionally non-blocking (`continue-on-error: true`) because
+  # npm audit and pip-audit remain the authoritative dependency gates; any
+  # generated SARIF is still uploaded and the outcome is reported. This matches
+  # the policy in .security/SECURITY-POLICY.md.
   osv-scanner:
     name: OSV-Scanner cross-check
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      contents: read
       security-events: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Run OSV-Scanner
-        uses: google/osv-scanner/action@6fbb8462f391089885528edee744c0da0bc606c1 # v1.6.0
-        with:
-          scan: >-
-            frontend/package-lock.json
-            backend/requirements.txt
-          format: sarif
-          output: osv-scanner-results.sarif
+      - name: Install OSV-Scanner v2.8.1 (checksum verified)
+        run: |
+          curl -sSfL \
+            "https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_linux_amd64" \
+            -o /tmp/osv-scanner
+          echo "57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f  /tmp/osv-scanner" \
+            | sha256sum -c -
+          chmod +x /tmp/osv-scanner
+          sudo mv /tmp/osv-scanner /usr/local/bin/osv-scanner
+          osv-scanner --version
+
+      - name: Run OSV-Scanner (optional cross-check)
+        id: osv-scan
+        # Deliberately non-blocking: the authoritative dependency gates are
+        # npm audit and pip-audit; install/checksum failures still fail the job.
         continue-on-error: true
+        run: |
+          rc=0
+          osv-scanner scan source \
+            --lockfile frontend/package-lock.json \
+            --lockfile backend/requirements.txt \
+            --format sarif \
+            --output-file osv-scanner-results.sarif || rc=$?
+          if [ -s osv-scanner-results.sarif ]; then
+            echo "report=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "report=no" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$rc"
+
+      - name: Report OSV-Scanner outcome
+        if: always()
+        run: |
+          if [ "${{ steps.osv-scan.outputs.report }}" != "yes" ]; then
+            echo "::warning::OSV-Scanner did not produce a report; this optional cross-check is non-blocking."
+          else
+            echo "OSV-Scanner report generated."
+          fi
 
       - name: Upload OSV-Scanner results to Security tab
-        if: always()
-        uses: github/codeql-action/upload-sarif@3a120049a00b5b851c50b0cf39877d6057bf7c2a # v4.0.0
+        if: always() && steps.osv-scan.outputs.report == 'yes'
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: 'osv-scanner-results.sarif'
 
