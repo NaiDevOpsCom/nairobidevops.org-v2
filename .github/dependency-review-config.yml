@@ -4,7 +4,7 @@
 # pull requests via actions/dependency-review-action.
 #
 # Reviewed: 2026-06-25
-# Reviewer:  [Your Name / Legal Team sign-off]
+# Reviewer:  jumalaw98
 #
 # IMPORTANT — compound SPDX expressions (e.g. "ISC AND JSON AND MIT")
 # are NOT supported in allow-licenses. The action only matches
@@ -32,6 +32,10 @@ allow-licenses:
   - CC0-1.0
   - 0BSD
   - MPL-2.0
+  # MIT-0: MIT without the attribution requirement (cffi, via semgrep).
+  - MIT-0
+  # Python-2.0: permissive (argparse, via the lockfile-lint tooling).
+  - Python-2.0
 
 # ─────────────────────────────────────────────────────────────
 # PACKAGE-LEVEL LICENSE EXCEPTIONS (PURL format)
@@ -55,3 +59,7 @@ allow-dependencies-licenses:
   # permissive open-source license and is accepted as low-risk for the
   # backend. Track for removal if pydantic stops depending on it.
   - "pkg:pypi/typing-extensions@4.16.0"
+  # semgrep@1.190.0 — CI-only SAST scanner (.security/requirements-semgrep.txt),
+  # not shipped with the application. Reports "LGPL-2.1-or-later"; exempted by
+  # PURL so LGPL is not allowed for other dependencies.
+  - "pkg:pypi/semgrep@1.190.0"
