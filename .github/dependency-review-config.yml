@@ -61,7 +61,7 @@ allow-dependencies-licenses:
   - "pkg:pypi/typing-extensions@4.16.0"
   # Exception: Dependency Review license check, semgrep@1.190.0
   # (.security/requirements-semgrep.txt), "LGPL-2.1-or-later".
-  # Impact: CI-only SAST scanner, not shipped with the application.
+  # Impact: SAST security tooling used in CI and locally via .security/scripts/scan-all.sh; not shipped with the application.
   # Compensating control: exempted by PURL, so LGPL is not added to
   # allow-licenses; vulnerability checks still apply.
   # Owner: Repository maintainers
