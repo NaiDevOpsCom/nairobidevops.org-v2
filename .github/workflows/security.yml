@@ -143,6 +143,7 @@ jobs:
 
             case "$rc" in
               0|1) exit "$rc" ;;
+              *) echo "::warning::audit gate exited with code ${rc}; retrying." ;;
             esac
 
             echo "::warning::npm audit returned no usable report (attempt ${attempt}/3)."
@@ -279,8 +280,9 @@ jobs:
       - name: Install Semgrep (hash-locked)
         run: |
           # The lock pins every package and hash, including patched mcp 1.30.0.
-          # Semgrep 1.190.0 still requires mcp==1.29.0 in its metadata, so let
-          # this explicit lock be authoritative while pip installs the full set.
+          # Semgrep 1.190.0 still requires mcp==1.29.0 and wcmatch~=8.3 in its
+          # metadata (wcmatch is overridden to 13.0.2 for GHSA-53pm-wgxf-c6qf and
+          # GHSA-5fhc-4v76-7q52), so let this explicit lock be authoritative.
           python -m pip install --no-deps --disable-pip-version-check --require-hashes --only-binary=:all: \
             -r .security/requirements-semgrep.txt
 
@@ -377,7 +379,7 @@ jobs:
 
       - name: Install gitleaks v8.24.0 (checksum verified)
         run: |
-          curl -sSfL \
+          curl --proto '=https' --tlsv1.2 -sSfL \
             "https://github.com/gitleaks/gitleaks/releases/download/v8.24.0/gitleaks_8.24.0_linux_x64.tar.gz" \
             -o /tmp/gitleaks.tar.gz
           echo "cb49b7de5ee986510fe8666ca0273a6cc15eb82571f2f14832c9e8920751f3a4  /tmp/gitleaks.tar.gz" \
@@ -501,7 +503,7 @@ jobs:
 
       - name: Install OSV-Scanner v2.8.1 (checksum verified)
         run: |
-          curl -sSfL \
+          curl --proto '=https' --tlsv1.2 -sSfL \
             "https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_linux_amd64" \
             -o /tmp/osv-scanner
           echo "57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f  /tmp/osv-scanner" \
@@ -564,8 +566,8 @@ jobs:
       - name: Dependency Review
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
-          base-ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_ref || '' }}
-          head-ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_ref || '' }}
+          base-ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+          head-ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || '' }}
           config-file: .github/dependency-review-config.yml
           fail-on-severity: moderate
           comment-summary-in-pr: never
@@ -598,3 +600,4 @@ jobs:
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: "/language:${{matrix.language}}"
+          
