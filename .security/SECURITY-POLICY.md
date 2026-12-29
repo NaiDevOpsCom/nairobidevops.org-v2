@@ -31,10 +31,10 @@ silenced automatically to make a build pass.
 | Bandit | `security.yml` → `bandit`; `scan-backend.sh`; `backend/Makefile` `check-security` | Any Bandit finding in `backend/apps`, `backend/config`, `backend/scripts` after exclusions in config. | `.security/bandit.yaml` |
 | Semgrep | `security.yml` → `semgrep`; `scan-all.sh` | Any unsuppressed `WARNING` or `ERROR` finding from `p/default` or project rules. `INFO`/note findings and in-source-suppressed findings are reported in SARIF without blocking. Scanner execution failure or missing/unparseable SARIF fails closed. | `p/default` + `.security/semgrep.yml` |
 | Gitleaks | `security.yml` → `gitleaks`; `scan-all.sh`; pre-commit hook (advisory) | Any secret finding in git history not covered by a narrow documented allowlist. Missing/unparseable SARIF or non-zero scan error fails closed. | `.security/gitleaks.toml` |
-| Trivy | `security.yml` → `trivy`; `scan-all.sh` | Any `HIGH` or `CRITICAL` vulnerability or secret finding after `.security/trivyignore`. Non-zero exit fails closed. | `.security/trivy.yaml`, `.security/trivyignore` |
+| Trivy | `security.yml` → `trivy`; `scan-all.sh` | Any `HIGH` or `CRITICAL` vulnerability, secret or misconfiguration finding after `.security/trivyignore`. Non-zero exit fails closed. | `.security/trivy.yaml`, `.security/trivyignore` |
 | OSV-Scanner | `security.yml` → `osv-scanner`; manual command | Deliberately an optional, non-blocking cross-check. Installation/checksum failures fail the job; a scan finding/failure is reported in SARIF and does not fail the workflow because npm audit and pip-audit remain the authoritative dependency gates. | Explicit lockfile list in workflow |
 | Dependency Review | `security.yml` → `dependency-review` (PR and merge group) | Dependency changes at `moderate` or above, plus license rules in the action config. | `.github/dependency-review-config.yml` |
-| CodeQL | `security.yml` → `codeql` | CodeQL analysis for `javascript-typescript` and `actions`; results publish to GitHub code scanning. | Workflow matrix, pinned CodeQL action |
+| CodeQL | `security.yml` → `codeql` | CodeQL analysis for `javascript-typescript` and `actions`; results publish to GitHub code scanning as a reporting-only gate (analysis failure fails the job, but there is no severity threshold that blocks on findings). | Workflow matrix, pinned CodeQL action |
 
 Lower-severity informational findings must not block every build merely
 because they are reported. They remain visible in SARIF/reports and are
@@ -43,28 +43,40 @@ process below before it can block existing code.
 
 ### Configuration exclusions that are intentional
 
-- **Frontend/Backend dependency coverage:** Trivy skips `node_modules`,
-  `.venv`, build output, migrations, `package-lock.json`, `requirements*.txt`
-  and `pip-audit-ignore.txt` because dependency advisories are owned by
-  `npm audit`, `pip-audit` and the OSV cross-check. Trivy still scans project
-  source, configuration and IaC files.
-- **Bandit:** `.venv`, `staticfiles`, migrations, `tests` and `manage.py` are
-  excluded because they are generated, vendored or test code not part of the
-  runtime application. There are currently **no** global test-ID skips
-  (`skips: []`); the previously present B104/B108 skips were removed because
-  the current scan is clean without them.
+- **Frontend/Backend dependency coverage:** dependency advisories remain
+  authoritatively gated by `npm audit`, `pip-audit` and the OSV cross-check.
+  Trivy skips generated/vendored output (`.venv`, `node_modules`, build output,
+  caches, `staticfiles`) and migration directories; it configures no
+  `skip-files`. Trivy scans project source, configuration, IaC and dependency
+  manifests for vulnerabilities, secrets and misconfigurations, except that
+  its built-in secret analyzer hard-skips lockfile filenames such as
+  `package-lock.json`, `yarn.lock` and `Pipfile.lock`. Gitleaks owns credential
+  scanning across dependency manifests: `.security/gitleaks.toml` vendors the
+  v8.24.0 default rule set without the upstream global allowlist that excludes
+  lockfiles, so `package-lock.json`, `requirements*.txt` and
+  `pip-audit-ignore.txt` are scanned for committed credentials.
+- **Bandit:** `.venv`, `staticfiles`, the explicit per-app migration
+  directories, `tests` and `manage.py` are excluded because they are generated,
+  vendored or test code not part of the runtime application. There are
+  currently **no** global test-ID skips (`skips: []`); the previously present
+  B104/B108 skips were removed because the current scan is clean without them.
 - **Semgrep:** `.security/semgrep.yml` contains only narrow project rules; it
   does not duplicate or disable `p/default`.
-- **Gitleaks:** allowlisted paths are generated/vendored/dependency files or
-  migration/test fixtures reviewed elsewhere. Regex allowlist entries are
-  limited to documented placeholders, public demo URLs, the public SonarCloud
-  project key line, and never a generic secret pattern. They are reviewed
-  under "Accepted risks" below. Local gitignored environment files (for example
-  `backend/.env.local`) are **not** allowlisted: CI and `scan-all.sh` run
-  `gitleaks detect` against git history, where committed secrets must always be
-  caught. A developer running `gitleaks detect --no-git` scans the working tree
-  and may see their own local `.env.local`; treat that as expected local noise,
-  never commit the file, and rotate any real credential that was exposed.
+- **Gitleaks:** the v8.24.0 detection rules are vendored without the upstream
+  default allowlist, which path-excludes lockfiles and other manifests.
+  Allowlisted paths are limited to generated/vendored output (`.venv`,
+  `node_modules`, build output, caches, `staticfiles`, `graphify-out`).
+  Dependency manifests, migration files and ignore-list files are intentionally
+  scanned so credentials cannot bypass secret detection via a path exclusion.
+  Regex allowlist entries are anchored to complete documented lines (currently
+  only the public SonarCloud `sonar.projectKey` line), never a generic secret
+  pattern. They are reviewed under "Accepted risks" below. Local gitignored
+  environment files (for example `backend/.env.local`) are **not** allowlisted:
+  CI and `scan-all.sh` run `gitleaks detect` against git history, where
+  committed secrets must always be caught. A developer running
+  `gitleaks detect --no-git` scans the working tree and may see their own local
+  `.env.local`; treat that as expected local noise, never commit the file, and
+  rotate any real credential that was exposed.
 
 ## Exceptions and suppression rules
 
@@ -95,8 +107,9 @@ process below before it can block existing code.
      owner and review date in the entry comment).
    - Trivy: `.security/trivyignore` (one ID per line with a reason/owner/review
      date comment; currently empty).
-   - Bandit: inline `# nosec <id> - <reason>` on the exact line; no global
-     test-ID skips.
+   - Bandit: inline `# nosec <id> # <reason>` on the exact line (the second
+     `#` keeps reason words from being parsed as test IDs); no global test-ID
+     skips.
    - Semgrep: inline `# nosemgrep` with a reason on the same line or an
      adjacent comment, plus the accepted-risk entry below. Do not use
      `.semgrepignore` to hide a finding; if a baseline is ever introduced it
@@ -115,27 +128,31 @@ If an entry is no longer needed, remove it; do not renew by default.
 
 | Location | Entry / finding | Owner | Justification and impact | Review by |
 |---|---|---|---|---|
-| `backend/apps/common/heartbeat.py:25` | Semgrep `python.lang.security.audit.dynamic-urllib-use-detected` suppressed inline with `# nosemgrep`; Bandit B310 suppressed inline with `# nosec B310` | Backend maintainers | URL comes from an environment variable and is validated to use `https://` before `urllib.request.urlopen`; only the monitoring heartbeat path is affected. Existing audited inline suppression retained without modifying application code. | 2027-06-30 |
-| `backend/apps/common/upsert.py:40-42` | Bandit B608 (`# nosec B608`) on the quoted upsert SQL string | Backend maintainers | Table and column identifiers come from Django model metadata and are quoted with the database backend's `quote_name`; values remain parameterized placeholders. Existing audited inline suppression retained without modifying application code. | 2027-06-30 |
-| `.security/gitleaks.toml` | Placeholder env/doc values, demo URLs, public `sonar.projectKey` line, generated/vendored/lockfile paths | Repository maintainers | Verified false positives or files covered by another gate (`npm audit`, `pip-audit`, migration/test generation). Regex entries are line-scoped to placeholders/public identifiers, not secret-shaped values. | 2027-06-30 |
-| `.security/bandit.yaml` | No global test-ID skips; path exclusions for generated/vendored/test directories | Backend maintainers | Runtime scan covers `apps`, `config`, `scripts`; excluded paths are not deployed runtime code. | 2027-06-30 |
-| `.security/trivyignore` | No entries | Repository maintainers | No accepted Trivy exceptions; any future entry needs ID, severity, reason, owner and expiry. | 2027-06-30 |
-| `backend/pip-audit-ignore.txt` | No active entries | Backend maintainers | Follows the 30-day, no-fix/unreachable-code process in `docs/quality-gates.md`. Any entry needs reason, owner and review date. | 2027-06-30 |
+| `backend/apps/common/heartbeat.py:25` | Semgrep `python.lang.security.audit.dynamic-urllib-use-detected` suppressed inline with `# nosemgrep`; Bandit B310 suppressed inline with `# nosec B310 # URL must start with https://` | Backend maintainers | URL comes from an environment variable and is validated to use `https://` before `urllib.request.urlopen`; only the monitoring heartbeat path is affected. Existing audited inline suppression retained without modifying application code. | 2027-03-29 |
+| `backend/apps/common/upsert.py:40-42` | Bandit B608 (`# nosec B608 # identifiers are quoted model metadata`) on the quoted upsert SQL string | Backend maintainers | Table and column identifiers come from Django model metadata and are quoted with the database backend's `quote_name`; values remain parameterized placeholders. Existing audited inline suppression retained without modifying application code. | 2027-03-29 |
+| `.security/gitleaks.toml` | Public `sonar.projectKey` line and generated/vendored paths | Repository maintainers | The only regex allowlist entry is anchored to the complete public SonarCloud project key line (not a credential). Dependency manifests, migrations and ignore-list files are scanned; only generated/vendored output is path-excluded. | 2027-03-29 |
+| `.security/bandit.yaml` | No global test-ID skips; explicit migration paths and generated/vendored/test path exclusions | Backend maintainers | Runtime scan covers `apps`, `config`, `scripts`; excluded migration/generated/test paths are not runtime application code. | 2027-03-29 |
+| `.security/trivyignore` | No entries | Repository maintainers | No accepted Trivy exceptions; any future entry needs ID, severity, reason, owner and expiry. | 2027-03-29 |
+| `backend/pip-audit-ignore.txt` | No active entries | Backend maintainers | Follows the 30-day, no-fix/unreachable-code process in `docs/quality-gates.md`. Any entry needs reason, owner and review date. | 2027-03-29 |
 
 ## Baseline strategy
 
 New blocking rules are baselined before enforcement so pre-existing findings
 are triaged rather than silently suppressed. The baseline process is documented
-in `.security/baselines/README.md`. There is currently **no active baseline
-file**; the only pre-existing suppressed finding is the audited Semgrep
-heartbeat suppression recorded above. Baseline snapshots must never contain
-secrets or be used as a substitute for fixing a finding.
+in `.security/baselines/README.md` and requires exact fingerprint/content-hash
+matching covering the matched code rather than path/line-only matching. There
+is currently **no active baseline file**. The pre-existing inline suppressions
+are recorded above: the Semgrep dynamic-urllib and Bandit B310 suppressions in
+`backend/apps/common/heartbeat.py`, and the Bandit B608 suppression in
+`backend/apps/common/upsert.py`. Baseline snapshots must never contain secrets
+or be used as a substitute for fixing a finding.
 
 ## Reporting, response and required GitHub settings
 
-- Semgrep, Gitleaks and Trivy upload SARIF to the GitHub Security tab. Frontend
-  and backend audit JSON reports are uploaded as workflow artifacts; SARIF or
-  report generation failure is a workflow failure.
+- Semgrep, Gitleaks, Trivy and CodeQL publish SARIF to the GitHub Security tab.
+  The frontend npm audit JSON report is uploaded as a workflow artifact.
+  pip-audit, Bandit and Dependency Review report through job logs and check
+  results. Missing or unparseable SARIF/reports fail their blocking job.
 - If a real secret is reported, treat it as exposed: rotate/revoke it, remove
   it from the current tree, and purge it from history if required. Do not
   allowlist a real credential or open a bypass PR.
@@ -148,7 +165,10 @@ secrets or be used as a substitute for fixing a finding.
   (`Frontend npm audit`, `Backend pip-audit`, `Bandit Python SAST`,
   `Semgrep SAST`, `Gitleaks secrets`, `Trivy filesystem scan`, and `CodeQL SAST`
   matrix results; `Dependency Review` on pull requests) and keep
-  `OSV-Scanner cross-check` non-required. Repository settings must allow
-  GitHub Actions and code scanning SARIF uploads (`security-events: write`).
-  Keep `workflow_dispatch` and the scheduled security sweep enabled for manual
-  and periodic detection.
+  `OSV-Scanner cross-check` non-required. Remove retired check contexts such as
+  `Comprehensive Quality Validation (security)` and
+  `Security Scan / Security and Dependency Analysis` when updating branch
+  protection so PRs do not wait on jobs that no longer exist. Repository
+  settings must allow GitHub Actions and code scanning SARIF uploads
+  (`security-events: write`). Keep `workflow_dispatch` and the scheduled
+  security sweep enabled for manual and periodic detection.

@@ -1,9 +1,10 @@
 # Consolidated Security Workflow
 #
-# Runs all independent security checks in parallel across `pre-staging` and `main`.
-# Each job is a separate security tool with no inter-job dependencies, so they
-# execute concurrently. Critical failures fail the workflow; informational /
-# optional cross-checks upload results to the Security tab without blocking.
+# Runs all independent security checks in parallel on the configured push,
+# pull_request, merge_group, schedule and workflow_dispatch triggers. Each job
+# is a separate security tool with no inter-job dependencies, so they execute
+# concurrently. Critical failures fail the workflow; informational / optional
+# cross-checks upload results to the Security tab without blocking.
 #
 # Tools:
 #   - npm audit + lockfile-lint          (frontend dependencies)
@@ -16,8 +17,9 @@
 #   - dependency-review                  (PR dependency review)
 #   - codeql                             (SAST for JS/TS + Actions)
 #
-# Scheduled/periodic scanning lives in dependency-audit-schedule.yml so that a
-# registry outage never blocks a merge.
+# The daily dependency audit lives in dependency-audit-schedule.yml so that a
+# registry outage in that alerting job never blocks a merge. This workflow also
+# runs a weekly full security sweep via its schedule trigger.
 #
 # Shared scanner configs live in .security/ and are referenced explicitly by
 # the jobs below; policy and exception rules are in .security/SECURITY-POLICY.md.
@@ -94,21 +96,25 @@ jobs:
 
       - name: Validate lockfile integrity
         env:
-          LOCKFILE_LINT_VERSION: "5.1.1"
+          TOOL_DIR: ${{ github.workspace }}/.security/tools/lockfile-lint
         run: |
-          echo "🔒 Validating lockfile with lockfile-lint ${LOCKFILE_LINT_VERSION}..."
+          echo "🔒 Validating lockfile before installing project dependencies..."
           if [ ! -f package-lock.json ]; then
             echo "::error::package-lock.json is required"
             exit 1
           fi
+          # The validation tool is installed from its own committed lockfile
+          # with integrity hashes, never from the untrusted frontend lockfile
+          # or an unpinned registry resolution.
+          pinned_version="$(node -p "require(process.env.TOOL_DIR + '/package.json').dependencies['lockfile-lint']")"
           declared_major="$(node -p "require('./package.json').devDependencies['lockfile-lint'].match(/\d+/)[0]")"
-          pinned_major="${LOCKFILE_LINT_VERSION%%.*}"
+          pinned_major="${pinned_version%%.*}"
           if [ "$declared_major" != "$pinned_major" ]; then
-            echo "::error::LOCKFILE_LINT_VERSION ${LOCKFILE_LINT_VERSION} is not the same major as frontend/package.json's lockfile-lint (${declared_major}.x)"
+            echo "::error::lockfile-lint ${pinned_version} is not the same major as frontend/package.json's lockfile-lint (${declared_major}.x)"
             exit 1
           fi
-          npm install -g --ignore-scripts "lockfile-lint@${LOCKFILE_LINT_VERSION}"
-          lockfile-lint \
+          (cd "$TOOL_DIR" && npm ci --ignore-scripts --no-audit --no-fund)
+          "$TOOL_DIR/node_modules/.bin/lockfile-lint" \
             --path package-lock.json \
             --type npm \
             --validate-https \
@@ -191,8 +197,14 @@ jobs:
         id: pip-audit
         run: |
           echo "🔍 Running pip-audit against backend/requirements.txt..."
+          if [ ! -f pip-audit-ignore.txt ] || [ ! -r pip-audit-ignore.txt ]; then
+            echo "::error::backend/pip-audit-ignore.txt is required and readable"
+            exit 1
+          fi
           # Build an argument array from backend/pip-audit-ignore.txt (reviewed
-          # exceptions only). An array avoids unquoted word splitting (SC2086).
+          # exceptions only). An array avoids unquoted word splitting (SC2086),
+          # and a file with no active IDs produces an empty array rather than
+          # skipping either dependency check.
           AUDIT_IGNORES=()
           while IFS= read -r id; do
             if [ -n "$id" ]; then
@@ -200,7 +212,11 @@ jobs:
             fi
           done < <(grep -Eo '^[A-Za-z0-9-]+' pip-audit-ignore.txt || true)
           .venv/bin/pip check
-          .venv/bin/pip-audit -r requirements.txt "${AUDIT_IGNORES[@]}"
+          if [ "${#AUDIT_IGNORES[@]}" -gt 0 ]; then
+            .venv/bin/pip-audit -r requirements.txt "${AUDIT_IGNORES[@]}"
+          else
+            .venv/bin/pip-audit -r requirements.txt
+          fi
 
   # ------------------------------------------------------------------
   # Backend: Bandit Python SAST (runs in parallel)
@@ -257,9 +273,13 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: .security/requirements-semgrep.txt
 
-      - name: Install Semgrep
-        run: python -m pip install --disable-pip-version-check "semgrep==1.190.0"
+      - name: Install Semgrep (hash-locked)
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: \
+            -r .security/requirements-semgrep.txt
 
       - name: Run Semgrep (p/default + .security/semgrep.yml)
         id: semgrep
@@ -378,18 +398,21 @@ jobs:
             --verbose
           rc=$?
           set -e
-          if [ -s gitleaks-results.sarif ]; then
-            findings="$(node -e '
-              const fs = require("fs");
-              const data = JSON.parse(fs.readFileSync("gitleaks-results.sarif", "utf8"));
-              let total = 0;
-              for (const run of data.runs || []) total += (run.results || []).length;
-              console.log(total);
-            ')" || { echo "::error::Could not parse gitleaks SARIF report"; exit 1; }
-            if [ "$findings" -gt 0 ]; then
-              echo "::error::gitleaks found ${findings} secret(s). Remove the secret before merging."
-              exit 1
-            fi
+          if [ ! -s gitleaks-results.sarif ]; then
+            echo "::error::gitleaks did not produce gitleaks-results.sarif (scan exit code ${rc})."
+            exit 1
+          fi
+          findings="$(node -e '
+            const fs = require("fs");
+            const data = JSON.parse(fs.readFileSync("gitleaks-results.sarif", "utf8"));
+            if (!Array.isArray(data.runs)) throw new Error("missing runs array");
+            let total = 0;
+            for (const run of data.runs) total += (Array.isArray(run.results) ? run.results.length : 0);
+            console.log(total);
+          ')" || { echo "::error::Could not parse gitleaks SARIF report"; exit 1; }
+          if [ "$findings" -gt 0 ]; then
+            echo "::error::gitleaks found ${findings} secret(s). Remove the secret before merging."
+            exit 1
           fi
           if [ "$rc" -ne 0 ]; then
             echo "::error::gitleaks scan failed with exit code ${rc} (config or scanner error)."
@@ -439,7 +462,7 @@ jobs:
 
       - name: Run Trivy filesystem scan (.security/trivy.yaml)
         run: |
-          # Config controls scanners, skip-dirs/skip-files, severity HIGH+CRITICAL,
+          # Config controls scanners, skip-dirs, severity HIGH+CRITICAL,
           # exit-code 1, and .security/trivyignore.
           trivy \
             --config .security/trivy.yaml \

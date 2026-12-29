@@ -10,13 +10,13 @@
 # `pre-staging` lockfile on a daily cadence and fails the run when any finding
 # is at or above `moderate`, so GitHub's failed-scheduled-workflow notification
 # is the alert. The verdict comes from scripts/audit-gate.mjs — the same module
-# and the same threshold the required `(security)` check uses — so the schedule
-# and the PR gate can never disagree.
+# and the same threshold the required `Frontend npm audit` job in security.yml
+# uses — so the schedule and the PR gate can never disagree.
 #
 # It is deliberately NOT wired into branch protection: it has no PR context and
 # must never block a merge. A registry outage does still fail the run (after the
 # retries below), which is intentional: a scheduled audit that cannot run must
-# page on call rather than report a silent pass, same as security-validation.yml.
+# page on call rather than report a silent pass, same as the Security workflow.
 
 name: Scheduled Dependency Audit
 

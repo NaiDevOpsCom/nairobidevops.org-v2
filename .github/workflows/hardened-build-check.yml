@@ -33,8 +33,10 @@ on:
 
 jobs:
   # Security scanning now lives in the consolidated .github/workflows/security.yml,
-  # which runs in parallel for push/PR/merge_group/schedule on pre-staging and main.
-  # This workflow covers build hardening verification only.
+  # which runs in parallel for pushes to pre-staging/main, pull requests and
+  # merge groups targeting pre-staging/main/feat/jobpage01, plus the weekly
+  # schedule and workflow_dispatch. This workflow covers build hardening
+  # verification only.
 
   verify-hardening:
     name: Verify Hardening
@@ -54,21 +56,33 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - name: Install and Validate Dependencies
+      - name: Validate lockfile integrity
+        env:
+          TOOL_DIR: ${{ github.workspace }}/.security/tools/lockfile-lint
         run: |
-          echo "📦 Installing dependencies with lockfile validation..."
-          npm ci --ignore-scripts
-
-          echo "🔒 Validating lockfile integrity..."
-          ./node_modules/.bin/lockfile-lint \
+          echo "🔒 Validating lockfile integrity with the pinned standalone tool..."
+          pinned_version="$(node -p "require(process.env.TOOL_DIR + '/package.json').dependencies['lockfile-lint']")"
+          declared_major="$(node -p "require('./package.json').devDependencies['lockfile-lint'].match(/\d+/)[0]")"
+          pinned_major="${pinned_version%%.*}"
+          if [ "$declared_major" != "$pinned_major" ]; then
+            echo "::error::lockfile-lint ${pinned_version} is not the same major as frontend/package.json's lockfile-lint (${declared_major}.x)"
+            exit 1
+          fi
+          (cd "$TOOL_DIR" && npm ci --ignore-scripts --no-audit --no-fund)
+          "$TOOL_DIR/node_modules/.bin/lockfile-lint" \
             --path package-lock.json \
             --type npm \
             --validate-https \
             --allowed-hosts npm \
             --validate-integrity \
             --validate-package-names
+          echo "✅ Lockfile integrity validated"
 
-          echo "✅ Dependencies installed and validated successfully"
+      - name: Install dependencies
+        run: |
+          echo "📦 Installing dependencies with lockfile validation already complete..."
+          npm ci --ignore-scripts
+          echo "✅ Dependencies installed successfully"
 
       - name: Build Hardened App (Typecheck + Build)
         run: npm run build -- --mode production

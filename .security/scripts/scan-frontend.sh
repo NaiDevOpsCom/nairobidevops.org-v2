@@ -45,33 +45,40 @@ require_command() {
 
 require_command node 'Install Node.js 22 (the project version): use nvm, nodesource, or your distribution package.'
 require_command npm 'npm ships with Node.js. Install Node.js 22 and re-run.'
+require_command lockfile-lint "Install the pinned standalone lockfile-lint matching frontend/package.json (see .security/README.md); do not use frontend/node_modules because that lockfile is untrusted until validated."
 
 [ -d "$FRONTEND_DIR" ] || die "frontend directory not found at $FRONTEND_DIR"
 [ -f "$FRONTEND_DIR/package.json" ] || die "frontend/package.json not found"
 [ -f "$FRONTEND_DIR/package-lock.json" ] || die "frontend/package-lock.json not found"
 
-LOCKFILE_LINT="$FRONTEND_DIR/node_modules/.bin/lockfile-lint"
-if [ ! -x "$LOCKFILE_LINT" ]; then
-  if command -v lockfile-lint >/dev/null 2>&1; then
-    LOCKFILE_LINT="$(command -v lockfile-lint)"
-  else
-    printf 'ERROR: lockfile-lint is not installed.\n' >&2
-    printf 'Install frontend dependencies from the lockfile:\n  cd frontend && npm ci --ignore-scripts\n' >&2
-    printf 'Or use a pinned standalone install (same major as frontend/package.json):\n' >&2
-    printf '  npm install --global --ignore-scripts lockfile-lint@5.1.1\n' >&2
-    exit 127
-  fi
+LOCKFILE_LINT="$(command -v lockfile-lint)"
+LOCKFILE_LINT_REAL="$(readlink -f "$LOCKFILE_LINT" 2>/dev/null || printf '%s' "$LOCKFILE_LINT")"
+FRONTEND_DIR_REAL="$(cd -- "$FRONTEND_DIR" && pwd -P)"
+FRONTEND_NODE_MODULES="$FRONTEND_DIR_REAL/node_modules"
+case "$LOCKFILE_LINT_REAL" in
+  "$FRONTEND_NODE_MODULES/"*)
+    die "Refusing to run lockfile-lint from frontend/node_modules; install the pinned standalone tool instead (see .security/README.md)"
+    ;;
+esac
+declared_major="$(node -p "require('$FRONTEND_DIR/package.json').devDependencies['lockfile-lint'].match(/\d+/)[0]")"
+lockfile_lint_version="$("$LOCKFILE_LINT" --version)"
+case "$lockfile_lint_version" in
+  ''|*[!0-9.]*)
+    die "Could not determine lockfile-lint version (got '$lockfile_lint_version')"
+    ;;
+esac
+installed_major="${lockfile_lint_version%%.*}"
+if [ "$declared_major" != "$installed_major" ]; then
+  die "lockfile-lint ${lockfile_lint_version} is not the same major as frontend/package.json's lockfile-lint (${declared_major}.x)"
 fi
 
 if [ -n "${SECURITY_REPORT_DIR:-}" ]; then
-  REPORT_DIR="$SECURITY_REPORT_DIR"
-  mkdir -p "$REPORT_DIR"
-  cleanup() { :; }
+  mkdir -p "$SECURITY_REPORT_DIR"
+  REPORT_DIR="$(cd -- "$SECURITY_REPORT_DIR" && pwd)"
 else
   REPORT_DIR="$(mktemp -d)"
-  cleanup() { rm -rf "$REPORT_DIR"; }
+  trap 'rm -rf -- "$REPORT_DIR"' EXIT
 fi
-trap cleanup EXIT
 
 cd "$FRONTEND_DIR"
 

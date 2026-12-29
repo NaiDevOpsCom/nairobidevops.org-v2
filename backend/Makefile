@@ -4,7 +4,7 @@ PIP ?= .venv/bin/pip
 AUDIT_IGNORES := $(addprefix --ignore-vuln ,$(shell grep -Eo '^[A-Za-z0-9-]+' pip-audit-ignore.txt))
 
 .PHONY: venv install run migrate check-setup test coverage test-tools lint typecheck \
-	check check-migrations check-deps check-deploy gate compile check-sources
+	check check-migrations check-deps check-security check-deploy gate compile check-sources
 
 venv:
 	python3.12 -m venv .venv
@@ -22,9 +22,11 @@ check-setup:
 	$(PY) manage.py check_setup
 
 # --- Quality gate ---------------------------------------------------------------
-# CI (.github/workflows/backend-ci.yml) runs these same targets one step at a
-# time, so a check cannot pass here and fail there. Add a new check as a target,
-# then add it to `gate` and to the workflow.
+# CI (.github/workflows/backend-ci.yml) runs the non-security targets one step
+# at a time, so a check cannot pass here and fail there. The security targets
+# (`check-deps` and `check-security`) are similarly enforced by the dedicated
+# jobs in .github/workflows/security.yml. Add a new check as a target, then add
+# it to `gate` and to the relevant workflow.
 
 lint:
 	.venv/bin/ruff check .

@@ -41,12 +41,11 @@ repos:
     hooks:
       - id: gitleaks
         name: gitleaks secrets detection
-        entry: gitleaks detect --source . --config .security/gitleaks.toml --exit-code 0 --verbose
-        language: system
-        files: ^.*
-        pass_filenames: false
-        # Runs with --exit-code 0 so pre-commit never blocks a commit on the
-        # scan itself; findings are surfaced in CI instead. Remove --exit-code 0
+        # The upstream hook provisions gitleaks and runs
+        # `gitleaks git --pre-commit --redact --staged --verbose`.
+        # Args add the project config and keep the existing advisory behavior
+        # (--exit-code 0) so pre-commit never blocks a commit on the scan
+        # itself; findings are surfaced in CI instead. Remove --exit-code 0
         # once the team wants gitleaks to block local commits on secrets.
-        always_run: true
+        args: [--config, .security/gitleaks.toml, --exit-code, "0"]
         verbose: true

@@ -9,18 +9,24 @@
 #
 # Policy and exception process: .security/SECURITY-POLICY.md.
 
-# Generated/vendored/test paths are not scanned. `apps/*/migrations` are
-# generated and exempt from lint/type checks too (see backend/pyproject.toml).
+# Generated/vendored/test paths are not scanned. The migration directories are
+# listed explicitly because Bandit's exclude_dirs does not expand shell-style
+# wildcards recursively. Migrations are generated and exempt from lint/type
+# checks too (see backend/pyproject.toml).
 exclude_dirs:
   - .venv
   - staticfiles
-  - apps/*/migrations
+  - apps/common/migrations
+  - apps/stats/migrations
+  - apps/submissions/migrations
+  - apps/notify/migrations
+  - apps/catalog/migrations
   - tests
   - manage.py
 
 # No global skips. Common exclusions such as B104 (bind all interfaces) and
 # B108 (hardcoded tmp directory) are already absent from the current scan, so
 # re-enabling them costs nothing and keeps the gate strict. If a future finding
-# is a verified false positive, add an inline `# nosec <id> - <reason>` comment
+# is a verified false positive, add an inline `# nosec <id> # <reason>` comment
 # on that line and record the accepted risk in .security/SECURITY-POLICY.md.
 skips: []

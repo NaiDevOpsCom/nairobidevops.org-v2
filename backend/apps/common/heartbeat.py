@@ -22,6 +22,6 @@ def ping(url_env: str, suffix: str = "") -> None:
     # schemes. Keep urllib (no extra dependency) and mark this line as an
     # accepted, audited risk.
     try:
-        urllib.request.urlopen(url.rstrip("/") + suffix, timeout=10)  # noqa: S310  # nosemgrep  # nosec B310
+        urllib.request.urlopen(url.rstrip("/") + suffix, timeout=10)  # noqa: S310  # nosemgrep  # nosec B310 # URL must start with https://
     except Exception:
         logger.warning("heartbeat ping failed for %s", url_env)

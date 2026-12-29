@@ -1,0 +1,8 @@
+{
+  "name": "security-tools-lockfile-lint",
+  "private": true,
+  "description": "Standalone lockfile-lint tool pin for pre-validation of frontend/package-lock.json",
+  "dependencies": {
+    "lockfile-lint": "5.1.1"
+  }
+}

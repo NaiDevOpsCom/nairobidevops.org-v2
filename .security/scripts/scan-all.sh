@@ -41,14 +41,15 @@ require_command trivy 'Install Trivy v0.70.0 from the official release or a dist
 [ -f "$REPO_ROOT/.security/trivy.yaml" ] || die ".security/trivy.yaml not found"
 
 if [ -n "${SECURITY_REPORT_DIR:-}" ]; then
-  REPORT_DIR="$SECURITY_REPORT_DIR"
-  mkdir -p "$REPORT_DIR"
-  cleanup() { :; }
+  mkdir -p "$SECURITY_REPORT_DIR"
+  REPORT_DIR="$(cd -- "$SECURITY_REPORT_DIR" && pwd)"
+  # Export the normalized path so child scan scripts resolve the same
+  # directory after this script changes to the repository root.
+  export SECURITY_REPORT_DIR="$REPORT_DIR"
 else
   REPORT_DIR="$(mktemp -d)"
-  cleanup() { rm -rf "$REPORT_DIR"; }
+  trap 'rm -rf -- "$REPORT_DIR"' EXIT
 fi
-trap cleanup EXIT
 
 cd "$REPO_ROOT"
 
@@ -153,7 +154,30 @@ if gitleaks detect \
   --redact \
   --exit-code 1 \
   --verbose; then
-  printf 'PASS: Gitleaks secret detection\n'
+  if [ ! -s "$REPORT_DIR/gitleaks.sarif" ]; then
+    printf 'FAIL: Gitleaks did not produce a SARIF report\n' >&2
+    overall=1
+  elif ! node - "$REPORT_DIR/gitleaks.sarif" <<'NODE'
+const fs = require("fs");
+const sarif = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+if (!Array.isArray(sarif.runs)) {
+  throw new Error("SARIF report has no runs array");
+}
+let findings = 0;
+for (const run of sarif.runs) {
+  findings += (run.results || []).length;
+}
+if (findings > 0) {
+  console.error(`ERROR: Gitleaks SARIF contains ${findings} finding(s)`);
+  process.exit(1);
+}
+NODE
+  then
+    printf 'FAIL: Gitleaks SARIF report is malformed or contains findings\n' >&2
+    overall=1
+  else
+    printf 'PASS: Gitleaks secret detection\n'
+  fi
 else
   printf 'FAIL: Gitleaks found secrets or could not complete\n' >&2
   overall=1

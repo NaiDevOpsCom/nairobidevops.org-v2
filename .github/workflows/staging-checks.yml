@@ -73,6 +73,10 @@ jobs:
       run:
         working-directory: frontend
 
+    # Security scanning moved to .github/workflows/security.yml so each tool
+    # runs in parallel with the other jobs. Repository branch protection must
+    # require the consolidated Security workflow's blocking job contexts instead
+    # of the retired `Comprehensive Quality Validation (security)` context.
     strategy:
       matrix:
         check: [lint, types, tests, build, bundle, sitemap]
