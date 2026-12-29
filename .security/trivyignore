@@ -1,0 +1,16 @@
+# Trivy exceptions for this repository.
+#
+# Policy and approval process: .security/SECURITY-POLICY.md.
+# Prefer upgrading the dependency or fixing the configuration. Add an ID here
+# only when the finding is a reviewed false positive or accepted risk.
+#
+# Format (one ID per line; no inline comments — keep the reason in a comment
+# line immediately above, or in the security policy document):
+#
+#   CVE-0000-00000
+#
+# Every entry needs an owner, justification and review/expiry date:
+#
+#   # <ID> — <reason> | owner: <github-login> | review by: <YYYY-MM-DD>
+#
+# There are currently no accepted Trivy exceptions.

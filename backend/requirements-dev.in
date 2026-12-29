@@ -5,6 +5,7 @@ ruff
 mypy
 django-stubs
 pip-audit
+bandit
 pip-tools
 types-PyMySQL
 pytest-cov

@@ -1,0 +1,603 @@
+# Consolidated Security Workflow
+#
+# Runs all independent security checks in parallel on the configured push,
+# pull_request, merge_group, schedule and workflow_dispatch triggers. Each job
+# is a separate security tool with no inter-job dependencies, so they execute
+# concurrently. Critical failures fail the workflow; informational / optional
+# cross-checks upload results to the Security tab without blocking.
+#
+# Tools:
+#   - npm audit + lockfile-lint          (frontend dependencies)
+#   - pip-audit                          (backend Python dependencies)
+#   - bandit                             (backend Python SAST)
+#   - semgrep                            (SAST, all languages)
+#   - gitleaks                           (secret detection)
+#   - trivy                              (filesystem / IaC scanning)
+#   - osv-scanner                        (independent vuln DB cross-check, optional)
+#   - dependency-review                  (PR dependency review)
+#   - codeql                             (SAST for JS/TS + Actions)
+#
+# The daily dependency audit lives in dependency-audit-schedule.yml so that a
+# registry outage in that alerting job never blocks a merge. This workflow also
+# runs a weekly full security sweep via its schedule trigger.
+#
+# Shared scanner configs live in .security/ and are referenced explicitly by
+# the jobs below; policy and exception rules are in .security/SECURITY-POLICY.md.
+# Local equivalents: .security/scripts/scan-frontend.sh, scan-backend.sh and
+# scan-all.sh.
+#
+# Third-party actions are pinned to immutable commit SHAs. Dependabot keeps
+# them updated via the "github-actions" package-ecosystem in dependabot.yml.
+
+name: Security
+
+on:
+  push:
+    branches:
+      - pre-staging
+      - main
+  pull_request:
+    branches:
+      - pre-staging
+      - main
+      - feat/jobpage01
+  merge_group:
+    branches:
+      - pre-staging
+      - main
+      - feat/jobpage01
+  schedule:
+    # Weekly security sweep — off the hour to avoid registry rush.
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  # Separate groups per trigger let push/PR/schedule scans run concurrently.
+  # Within the same trigger and ref, a newer commit supersedes the old scan.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "22"
+  PYTHON_VERSION: "3.12"
+  AUDIT_FAIL_LEVEL: "moderate"
+
+jobs:
+  # ------------------------------------------------------------------
+  # Frontend: npm audit + lockfile validation (runs in parallel)
+  # ------------------------------------------------------------------
+  frontend-npm-audit:
+    name: Frontend npm audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: frontend
+    outputs:
+      status: ${{ steps.audit-gate.outputs.status }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Validate lockfile integrity
+        env:
+          TOOL_DIR: ${{ github.workspace }}/.security/tools/lockfile-lint
+        run: |
+          echo "🔒 Validating lockfile before installing project dependencies..."
+          if [ ! -f package-lock.json ]; then
+            echo "::error::package-lock.json is required"
+            exit 1
+          fi
+          # The validation tool is installed from its own committed lockfile
+          # with integrity hashes, never from the untrusted frontend lockfile
+          # or an unpinned registry resolution.
+          pinned_version="$(node -p "require(process.env.TOOL_DIR + '/package.json').dependencies['lockfile-lint']")"
+          declared_major="$(node -p "require('./package.json').devDependencies['lockfile-lint'].match(/\d+/)[0]")"
+          pinned_major="${pinned_version%%.*}"
+          if [ "$declared_major" != "$pinned_major" ]; then
+            echo "::error::lockfile-lint ${pinned_version} is not the same major as frontend/package.json's lockfile-lint (${declared_major}.x)"
+            exit 1
+          fi
+          (cd "$TOOL_DIR" && npm ci --ignore-scripts --no-audit --no-fund)
+          "$TOOL_DIR/node_modules/.bin/lockfile-lint" \
+            --path package-lock.json \
+            --type npm \
+            --validate-https \
+            --allowed-hosts npm \
+            --validate-integrity \
+            --validate-package-names
+          echo "✅ Lockfile validation passed"
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit --no-fund --ignore-scripts
+
+      - name: Run npm audit (fail-closed, retry on unusable report)
+        id: audit-gate
+        env:
+          FAIL_LEVEL: ${{ env.AUDIT_FAIL_LEVEL }}
+        run: |
+          echo "🔍 Running npm audit at threshold '${FAIL_LEVEL}'..."
+          attempt=1
+          while [ "$attempt" -le 3 ]; do
+            npm audit --json > audit-results.json 2> audit-stderr.txt || true
+
+            rc=0
+            node "$GITHUB_WORKSPACE/scripts/audit-gate.mjs" \
+              --level "$FAIL_LEVEL" \
+              --report audit-results.json || rc=$?
+
+            case "$rc" in
+              0|1) exit "$rc" ;;
+              *) echo "::warning::audit gate exited with code ${rc}; retrying." ;;
+            esac
+
+            echo "::warning::npm audit returned no usable report (attempt ${attempt}/3)."
+            sed -n '1,15p' audit-stderr.txt 2>/dev/null || true
+            attempt=$((attempt + 1))
+            if [ "$attempt" -le 3 ]; then
+              sleep $(( (attempt - 1) * 15 ))
+            fi
+          done
+
+          echo "::error::npm audit could not complete after 3 attempts - the npm registry or its advisory endpoint was unreachable."
+          exit 1
+
+      - name: Upload audit results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frontend-npm-audit-results
+          path: frontend/audit-results.json
+          retention-days: 30
+          if-no-files-found: warn
+
+  # ------------------------------------------------------------------
+  # Backend: pip-audit (runs in parallel)
+  # ------------------------------------------------------------------
+  backend-pip-audit:
+    name: Backend pip-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+
+      - name: Install dependencies (hash-pinned, wheels only)
+        run: |
+          python3.12 -m venv .venv
+          .venv/bin/pip install --require-hashes --only-binary=:all: -r requirements-dev.txt
+
+      - name: Run pip-audit
+        id: pip-audit
+        run: |
+          echo "🔍 Running pip-audit against backend/requirements.txt..."
+          if [ ! -f pip-audit-ignore.txt ] || [ ! -r pip-audit-ignore.txt ]; then
+            echo "::error::backend/pip-audit-ignore.txt is required and readable"
+            exit 1
+          fi
+          # Build an argument array from backend/pip-audit-ignore.txt (reviewed
+          # exceptions only). An array avoids unquoted word splitting (SC2086),
+          # and a file with no active IDs produces an empty array rather than
+          # skipping either dependency check.
+          AUDIT_IGNORES=()
+          while IFS= read -r id; do
+            if [ -n "$id" ]; then
+              AUDIT_IGNORES+=(--ignore-vuln "$id")
+            fi
+          done < <(grep -Eo '^[A-Za-z0-9-]+' pip-audit-ignore.txt || true)
+          .venv/bin/pip check
+          if [ "${#AUDIT_IGNORES[@]}" -gt 0 ]; then
+            .venv/bin/pip-audit -r requirements.txt "${AUDIT_IGNORES[@]}"
+          else
+            .venv/bin/pip-audit -r requirements.txt
+          fi
+
+  # ------------------------------------------------------------------
+  # Backend: Bandit Python SAST (runs in parallel)
+  # ------------------------------------------------------------------
+  bandit:
+    name: Bandit Python SAST
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+
+      - name: Install dependencies
+        run: |
+          python3.12 -m venv .venv
+          .venv/bin/pip install --require-hashes --only-binary=:all: -r requirements-dev.txt
+
+      - name: Run bandit
+        id: bandit
+        run: |
+          echo "🔍 Running Bandit Python security analysis (.security/bandit.yaml)..."
+          .venv/bin/bandit -c ../.security/bandit.yaml -r apps config scripts
+          echo "status=passed" >> "$GITHUB_OUTPUT"
+
+  # ------------------------------------------------------------------
+  # All: Semgrep SAST (runs in parallel)
+  # ------------------------------------------------------------------
+  semgrep:
+    name: Semgrep SAST
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: .security/requirements-semgrep.txt
+
+      - name: Install Semgrep (hash-locked)
+        run: |
+          # The lock pins every package and hash, including patched mcp 1.30.0.
+          # Semgrep 1.190.0 still requires mcp==1.29.0 and wcmatch~=8.3 in its
+          # metadata (wcmatch is overridden to 13.0.2 for GHSA-53pm-wgxf-c6qf and
+          # GHSA-5fhc-4v76-7q52), so let this explicit lock be authoritative.
+          python -m pip install --no-deps --disable-pip-version-check --require-hashes --only-binary=:all: \
+            -r .security/requirements-semgrep.txt
+
+      - name: Run Semgrep (p/default + .security/semgrep.yml)
+        id: semgrep
+        run: |
+          set +e
+          semgrep scan \
+            --config p/default \
+            --config "$GITHUB_WORKSPACE/.security/semgrep.yml" \
+            --sarif \
+            --output semgrep-results.sarif \
+            --metrics=off \
+            --quiet \
+            "$GITHUB_WORKSPACE"
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::Semgrep scan failed with exit code $rc"
+            exit "$rc"
+          fi
+          if [ ! -s semgrep-results.sarif ]; then
+            echo "::error::Semgrep did not produce semgrep-results.sarif"
+            exit 1
+          fi
+          # Policy: unsuppressed WARNING/ERROR findings block; INFO/note and
+          # in-source-suppressed findings are reported only.
+          node - <<'NODE'
+          const fs = require("fs");
+          const sarif = JSON.parse(fs.readFileSync("semgrep-results.sarif", "utf8"));
+          const blocking = [];
+          let suppressed = 0;
+          let informational = 0;
+          for (const run of sarif.runs || []) {
+            const rules = new Map(
+              ((run.tool && run.tool.driver && run.tool.driver.rules) || []).map((rule) => [rule.id, rule]),
+            );
+            for (const result of run.results || []) {
+              if (Array.isArray(result.suppressions) && result.suppressions.length > 0) {
+                suppressed += 1;
+                continue;
+              }
+              const rule = rules.get(result.ruleId);
+              const level = String(
+                result.level ||
+                  (rule && rule.defaultConfiguration && rule.defaultConfiguration.level) ||
+                  "warning",
+              ).toLowerCase();
+              if (level === "error" || level === "warning") {
+                blocking.push(result);
+              } else {
+                informational += 1;
+              }
+            }
+          }
+          if (blocking.length > 0) {
+            console.error(
+              `::error::Semgrep found ${blocking.length} blocking finding(s) (WARNING/ERROR); ` +
+                `${informational} informational, ${suppressed} suppressed.`,
+            );
+            for (const result of blocking.slice(0, 20)) {
+              const location = (result.locations && result.locations[0] && result.locations[0].physicalLocation) || {};
+              const uri = (location.artifactLocation && location.artifactLocation.uri) || "?";
+              const line = (location.region && location.region.startLine) || "?";
+              console.error(`  - ${result.ruleId || "semgrep"} ${uri}:${line}`);
+            }
+            process.exit(1);
+          }
+          console.log(`Semgrep passed: ${blocking.length} blocking, ${informational} informational, ${suppressed} suppressed.`);
+          NODE
+
+      - name: Upload Semgrep results to Security tab
+        if: always()
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: semgrep-results.sarif
+
+  # ------------------------------------------------------------------
+  # All: Gitleaks secret detection (runs in parallel)
+  # ------------------------------------------------------------------
+  gitleaks:
+    name: Gitleaks secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install gitleaks v8.24.0 (checksum verified)
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSfL \
+            "https://github.com/gitleaks/gitleaks/releases/download/v8.24.0/gitleaks_8.24.0_linux_x64.tar.gz" \
+            -o /tmp/gitleaks.tar.gz
+          echo "cb49b7de5ee986510fe8666ca0273a6cc15eb82571f2f14832c9e8920751f3a4  /tmp/gitleaks.tar.gz" \
+            | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          chmod +x /tmp/gitleaks
+          sudo mv /tmp/gitleaks /usr/local/bin/gitleaks
+          gitleaks version
+
+      - name: Run gitleaks detect (.security/gitleaks.toml)
+        id: gitleaks-detect
+        run: |
+          set +e
+          gitleaks detect \
+            --source . \
+            --config .security/gitleaks.toml \
+            --report-format sarif \
+            --report-path gitleaks-results.sarif \
+            --redact \
+            --exit-code 1 \
+            --verbose
+          rc=$?
+          set -e
+          if [ ! -s gitleaks-results.sarif ]; then
+            echo "::error::gitleaks did not produce gitleaks-results.sarif (scan exit code ${rc})."
+            exit 1
+          fi
+          findings="$(node -e '
+            const fs = require("fs");
+            const data = JSON.parse(fs.readFileSync("gitleaks-results.sarif", "utf8"));
+            if (!Array.isArray(data.runs)) throw new Error("missing runs array");
+            let total = 0;
+            for (const run of data.runs) total += (Array.isArray(run.results) ? run.results.length : 0);
+            console.log(total);
+          ')" || { echo "::error::Could not parse gitleaks SARIF report"; exit 1; }
+          if [ "$findings" -gt 0 ]; then
+            echo "::error::gitleaks found ${findings} secret(s). Remove the secret before merging."
+            exit 1
+          fi
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::gitleaks scan failed with exit code ${rc} (config or scanner error)."
+            exit "$rc"
+          fi
+          echo "No secrets found."
+
+      - name: Upload gitleaks results to Security tab
+        if: always()
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: gitleaks-results.sarif
+
+  # ------------------------------------------------------------------
+  # All: Trivy filesystem / IaC scan (runs in parallel)
+  # ------------------------------------------------------------------
+  trivy:
+    name: Trivy filesystem scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Get current date
+        id: date
+        run: echo "date=$(date +'%Y-%m-%d')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Trivy vulnerability DB
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/trivy
+          key: trivy-db-${{ runner.os }}-${{ steps.date.outputs.date }}
+          restore-keys: |
+            trivy-db-${{ runner.os }}-
+
+      - name: Install Trivy v0.70.0
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.70.0
+          cache: true
+
+      - name: Run Trivy filesystem scan (.security/trivy.yaml)
+        run: |
+          # Config controls scanners, skip-dirs, severity HIGH+CRITICAL,
+          # exit-code 1, and .security/trivyignore.
+          trivy \
+            --config .security/trivy.yaml \
+            fs . \
+            --format sarif \
+            --output trivy-results.sarif
+
+      - name: Upload Trivy results to Security tab
+        if: always()
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: 'trivy-results.sarif'
+
+  # ------------------------------------------------------------------
+  # All: OSV-Scanner independent cross-check (optional, non-blocking)
+  # ------------------------------------------------------------------
+  # Failure semantics: installing the binary (download/checksum/move) runs
+  # without `continue-on-error`, so an install failure fails the job. The scan
+  # step below is intentionally non-blocking (`continue-on-error: true`) because
+  # npm audit and pip-audit remain the authoritative dependency gates; any
+  # generated SARIF is still uploaded and the outcome is reported. This matches
+  # the policy in .security/SECURITY-POLICY.md.
+  osv-scanner:
+    name: OSV-Scanner cross-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install OSV-Scanner v2.8.1 (checksum verified)
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSfL \
+            "https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_linux_amd64" \
+            -o /tmp/osv-scanner
+          echo "57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f  /tmp/osv-scanner" \
+            | sha256sum -c -
+          chmod +x /tmp/osv-scanner
+          sudo mv /tmp/osv-scanner /usr/local/bin/osv-scanner
+          osv-scanner --version
+
+      - name: Run OSV-Scanner (optional cross-check)
+        id: osv-scan
+        # Deliberately non-blocking: the authoritative dependency gates are
+        # npm audit and pip-audit; install/checksum failures still fail the job.
+        continue-on-error: true
+        run: |
+          rc=0
+          osv-scanner scan source \
+            --lockfile frontend/package-lock.json \
+            --lockfile backend/requirements.txt \
+            --format sarif \
+            --output-file osv-scanner-results.sarif || rc=$?
+          if [ -s osv-scanner-results.sarif ]; then
+            echo "report=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "report=no" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$rc"
+
+      - name: Report OSV-Scanner outcome
+        if: always()
+        run: |
+          if [ "${{ steps.osv-scan.outputs.report }}" != "yes" ]; then
+            echo "::warning::OSV-Scanner did not produce a report; this optional cross-check is non-blocking."
+          else
+            echo "OSV-Scanner report generated."
+          fi
+
+      - name: Upload OSV-Scanner results to Security tab
+        if: always() && steps.osv-scan.outputs.report == 'yes'
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: 'osv-scanner-results.sarif'
+
+  # ------------------------------------------------------------------
+  # Pull requests: Dependency Review (runs in parallel, PRs only)
+  # ------------------------------------------------------------------
+  dependency-review:
+    name: Dependency Review
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Dependency Review
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          base-ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+          head-ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || '' }}
+          config-file: .github/dependency-review-config.yml
+          fail-on-severity: moderate
+          comment-summary-in-pr: never
+
+  # ------------------------------------------------------------------
+  # All: CodeQL SAST (runs in parallel)
+  # ------------------------------------------------------------------
+  codeql:
+    name: CodeQL SAST
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      security-events: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ['javascript-typescript', 'actions']
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: "/language:${{matrix.language}}"
+          

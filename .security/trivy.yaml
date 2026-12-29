@@ -1,0 +1,40 @@
+# Trivy v0.70.0 / filesystem scan configuration.
+#
+# Used by `.security/scripts/scan-all.sh` and `.github/workflows/security.yml`:
+#   trivy --config .security/trivy.yaml fs .
+#
+# The scan covers project code, configuration, IaC files and dependency
+# manifests. Dependency advisories remain authoritatively gated by npm audit
+# (`frontend/`) and pip-audit (`backend/`), but manifests are still scanned as
+# an extra vulnerability check. Trivy's built-in secret analyzer hard-skips
+# lockfile filenames such as package-lock.json, so Gitleaks owns credential
+# scanning for dependency manifests; see .security/gitleaks.toml. Trivy still
+# scans requirements files and project source/config/IaC with the secret
+# scanner. No skip-files are configured here.
+#
+# Policy: .security/SECURITY-POLICY.md. Exceptions: .security/trivyignore.
+
+scan:
+  # Vulnerability, secret and infrastructure/configuration misconfiguration scans.
+  scanners:
+    - vuln
+    - secret
+    - misconfig
+  skip-dirs:
+    - "**/node_modules"
+    - "**/.venv"
+    - "**/dist"
+    - "**/build"
+    - "**/.next"
+    - "**/.cache"
+    - "**/__pycache__"
+    - "**/staticfiles"
+    - "**/apps/*/migrations"
+
+# Existing workflow severity gate: HIGH and CRITICAL findings block.
+severity:
+  - HIGH
+  - CRITICAL
+
+exit-code: 1
+ignorefile: .security/trivyignore

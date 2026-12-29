@@ -116,11 +116,14 @@ make gate        # everything below, in this order
 | `make check-deps` | `pip check`, `pip-audit` (exceptions in `pip-audit-ignore.txt`; policy in [`docs/quality-gates.md`](../docs/quality-gates.md)) |
 | `make check` | `manage.py check` |
 | `make check-deploy` | `manage.py check --deploy` with production settings (`scripts/check_deploy.py`) |
+| `make check-security` | Bandit SAST with [`../.security/bandit.yaml`](../.security/bandit.yaml) (policy in [`../.security/SECURITY-POLICY.md`](../.security/SECURITY-POLICY.md)) |
 
-CI (`.github/workflows/backend-ci.yml`) runs the same targets, one step each, against a MySQL 8.0
-service. It runs for pull requests into `main`, `pre-staging` or `feat/jobpage01`, and for pushes to
-`pre-staging` or `main`, when the change touches `backend/`, `tools/github-issues/` or the workflow
-file. On a pull request that touches none of those, the "Backend checks" job is skipped and reports
+CI (`.github/workflows/backend-ci.yml`) runs the non-security targets above, one step each, against
+a MySQL 8.0 service. The security targets (`make check-deps` and `make check-security`) are enforced
+by the `backend-pip-audit` and `bandit` jobs in `.github/workflows/security.yml` rather than by
+`backend-ci.yml`. Backend CI runs for pull requests into `main`, `pre-staging` or `feat/jobpage01`,
+and for pushes to `pre-staging` or `main`, when the change touches `backend/`,
+`tools/github-issues/` or the workflow file. On a pull request that touches none of those, the "Backend checks" job is skipped and reports
 as passed, so it is safe to make it a required check. A check that passes locally and fails there is a defect in the gate: add new checks
 as a Makefile target first, then to `gate` and to the workflow. CI also runs `make test-tools`
 (the `tools/github-issues` tests, which validate the plan files).

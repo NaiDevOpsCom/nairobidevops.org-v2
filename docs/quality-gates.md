@@ -13,6 +13,12 @@ backend, the two hosted analysers and dependency updates.
 | SonarCloud | Automatic Analysis on every PR and on `main` | Quality gate passes and there are **no open issues** on the code the phase touched |
 | Codacy | On every PR | "Up to standards" |
 | Dependencies | Dependabot PRs, each running the gates above | No open security update older than the limits below |
+| Security scans | `.github/workflows/security.yml` (parallel jobs) and local `.security/scripts/` | npm audit/lockfile-lint, pip-audit, Bandit, Semgrep, Gitleaks, Trivy and Dependency Review pass under the thresholds in [`.security/SECURITY-POLICY.md`](../.security/SECURITY-POLICY.md); CodeQL analysis publishes as reporting-only (no severity threshold). Semgrep, Gitleaks, Trivy and CodeQL upload SARIF, and the frontend npm audit JSON report is uploaded as an artifact; pip-audit, Bandit and Dependency Review report through job logs/check results. |
+
+Security scanner configuration, local scan commands, scanner-to-directory
+coverage and accepted-risk rules are centralized in
+[`.security/`](../.security/README.md). The existing backend dependency policy
+below remains authoritative for `pip-audit` entries.
 
 ## Marking a phase done
 
@@ -31,6 +37,12 @@ milestone checks them and says so in a comment on the milestone's tracking issue
 5. Codacy reports no open issues for the files the phase added or changed.
 6. `backend/pip-audit-ignore.txt` has no entry past its review date.
 7. No Dependabot security PR is open past its limit (see below).
+8. The blocking jobs in the `Security` workflow pass on the phase branch:
+   `Frontend npm audit`, `Backend pip-audit`, `Bandit Python SAST`,
+   `Semgrep SAST`, `Gitleaks secrets`, `Trivy filesystem scan`, `CodeQL SAST`
+   (both matrix languages), and `Dependency Review` on pull requests. The
+   frontend npm audit artifact and Semgrep/Gitleaks/Trivy SARIF reports are
+   present; `OSV-Scanner cross-check` is intentionally non-required.
 
 Warnings count. "It is only a code smell" is not a reason to leave one open; either
 fix it or record why it does not apply.

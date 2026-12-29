@@ -4,7 +4,7 @@ PIP ?= .venv/bin/pip
 AUDIT_IGNORES := $(addprefix --ignore-vuln ,$(shell grep -Eo '^[A-Za-z0-9-]+' pip-audit-ignore.txt))
 
 .PHONY: venv install run migrate check-setup test coverage test-tools lint typecheck \
-	check check-migrations check-deps check-deploy gate compile check-sources
+	check check-migrations check-deps check-security check-deploy gate compile check-sources
 
 venv:
 	python3.12 -m venv .venv
@@ -22,9 +22,11 @@ check-setup:
 	$(PY) manage.py check_setup
 
 # --- Quality gate ---------------------------------------------------------------
-# CI (.github/workflows/backend-ci.yml) runs these same targets one step at a
-# time, so a check cannot pass here and fail there. Add a new check as a target,
-# then add it to `gate` and to the workflow.
+# CI (.github/workflows/backend-ci.yml) runs the non-security targets one step
+# at a time, so a check cannot pass here and fail there. The security targets
+# (`check-deps` and `check-security`) are similarly enforced by the dedicated
+# jobs in .github/workflows/security.yml. Add a new check as a target, then add
+# it to `gate` and to the relevant workflow.
 
 lint:
 	.venv/bin/ruff check .
@@ -53,6 +55,12 @@ check-deps:
 	.venv/bin/pip check
 	.venv/bin/pip-audit -r requirements.txt $(AUDIT_IGNORES)
 
+# Bandit: Python source security analysis. Fails on any finding; silence a
+# false positive with a `# nosec` comment and a reason on the same line.
+# Scanner config lives in .security/bandit.yaml (policy: .security/SECURITY-POLICY.md).
+check-security:
+	.venv/bin/bandit -c ../.security/bandit.yaml -r apps config scripts
+
 check:
 	$(PY) manage.py check
 
@@ -68,7 +76,7 @@ check-deploy:
 	$(PY) scripts/check_deploy.py
 
 # Local gate (Task Plan "Local gate"), backend half
-gate: lint typecheck check-migrations test check-sources check-deps check check-deploy
+gate: lint typecheck check-migrations test check-sources check-deps check check-deploy check-security
 
 # Tests for tools/github-issues, which also validate the plan files. Not part of
 # `gate` because it is not backend code; CI runs it as its own step.

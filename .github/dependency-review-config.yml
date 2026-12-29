@@ -3,8 +3,8 @@
 # This file governs license and vulnerability policy for all
 # pull requests via actions/dependency-review-action.
 #
-# Reviewed: 2026-06-25
-# Reviewer:  [Your Name / Legal Team sign-off]
+# Reviewed: 2026-12-29
+# Reviewer: jumalaw98
 #
 # IMPORTANT — compound SPDX expressions (e.g. "ISC AND JSON AND MIT")
 # are NOT supported in allow-licenses. The action only matches
@@ -32,6 +32,10 @@ allow-licenses:
   - CC0-1.0
   - 0BSD
   - MPL-2.0
+  # MIT-0: MIT without the attribution requirement (cffi, via semgrep).
+  - MIT-0
+  # Python-2.0: permissive (argparse, via the lockfile-lint tooling).
+  - Python-2.0
 
 # ─────────────────────────────────────────────────────────────
 # PACKAGE-LEVEL LICENSE EXCEPTIONS (PURL format)
@@ -55,3 +59,13 @@ allow-dependencies-licenses:
   # permissive open-source license and is accepted as low-risk for the
   # backend. Track for removal if pydantic stops depending on it.
   - "pkg:pypi/typing-extensions@4.16.0"
+  # Exception: Dependency Review license check, semgrep@1.190.0
+  # (.security/requirements-semgrep.txt), "LGPL-2.1-or-later".
+  # Impact: SAST security tooling used in CI and locally via .security/scripts/scan-all.sh; not shipped with the application.
+  # Compensating control: exempted by PURL, so LGPL is not added to
+  # allow-licenses; vulnerability checks still apply.
+  # Owner: Repository maintainers
+  # Approval: maintainer/security review in the PR, required before merge.
+  # Expires: 2027-03-29
+  # Remove when: Semgrep is no longer used or its license is allowed.
+  - "pkg:pypi/semgrep@1.190.0"
