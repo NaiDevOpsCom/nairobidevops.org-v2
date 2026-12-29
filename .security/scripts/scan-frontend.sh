@@ -45,7 +45,7 @@ require_command() {
 
 require_command node 'Install Node.js 22 (the project version): use nvm, nodesource, or your distribution package.'
 require_command npm 'npm ships with Node.js. Install Node.js 22 and re-run.'
-require_command lockfile-lint "Install the pinned standalone lockfile-lint matching frontend/package.json (see .security/README.md); do not use frontend/node_modules because that lockfile is untrusted until validated."
+require_command lockfile-lint "Install the pinned standalone lockfile-lint from .security/tools/lockfile-lint/package.json (see .security/README.md); do not use frontend/node_modules because that lockfile is untrusted until validated."
 
 [ -d "$FRONTEND_DIR" ] || die "frontend directory not found at $FRONTEND_DIR"
 [ -f "$FRONTEND_DIR/package.json" ] || die "frontend/package.json not found"
@@ -60,16 +60,15 @@ case "$LOCKFILE_LINT_REAL" in
     die "Refusing to run lockfile-lint from frontend/node_modules; install the pinned standalone tool instead (see .security/README.md)"
     ;;
 esac
-declared_major="$(node -p "require('$FRONTEND_DIR/package.json').devDependencies['lockfile-lint'].match(/\d+/)[0]")"
+declared_version="$(node -e 'const pkg = require(process.argv[1]); process.stdout.write(pkg.dependencies["lockfile-lint"]);' "$REPO_ROOT/.security/tools/lockfile-lint/package.json")"
 lockfile_lint_version="$("$LOCKFILE_LINT" --version)"
 case "$lockfile_lint_version" in
   ''|*[!0-9.]*)
     die "Could not determine lockfile-lint version (got '$lockfile_lint_version')"
     ;;
 esac
-installed_major="${lockfile_lint_version%%.*}"
-if [ "$declared_major" != "$installed_major" ]; then
-  die "lockfile-lint ${lockfile_lint_version} is not the same major as frontend/package.json's lockfile-lint (${declared_major}.x)"
+if [ "$declared_version" != "$lockfile_lint_version" ]; then
+  die "lockfile-lint ${lockfile_lint_version} does not match .security/tools/lockfile-lint/package.json's exact pin (${declared_version})"
 fi
 
 if [ -n "${SECURITY_REPORT_DIR:-}" ]; then

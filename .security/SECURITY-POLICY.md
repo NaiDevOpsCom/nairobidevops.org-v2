@@ -32,7 +32,7 @@ silenced automatically to make a build pass.
 | Semgrep | `security.yml` → `semgrep`; `scan-all.sh` | Any unsuppressed `WARNING` or `ERROR` finding from `p/default` or project rules. `INFO`/note findings and in-source-suppressed findings are reported in SARIF without blocking. Scanner execution failure or missing/unparseable SARIF fails closed. | `p/default` + `.security/semgrep.yml` |
 | Gitleaks | `security.yml` → `gitleaks`; `scan-all.sh`; pre-commit hook (advisory) | Any secret finding in git history not covered by a narrow documented allowlist. Missing/unparseable SARIF or non-zero scan error fails closed. | `.security/gitleaks.toml` |
 | Trivy | `security.yml` → `trivy`; `scan-all.sh` | Any `HIGH` or `CRITICAL` vulnerability, secret or misconfiguration finding after `.security/trivyignore`. Non-zero exit fails closed. | `.security/trivy.yaml`, `.security/trivyignore` |
-| OSV-Scanner | `security.yml` → `osv-scanner`; manual command | Deliberately an optional, non-blocking cross-check. Installation/checksum failures fail the job; a scan finding/failure is reported in SARIF and does not fail the workflow because npm audit and pip-audit remain the authoritative dependency gates. | Explicit lockfile list in workflow |
+| OSV-Scanner | `security.yml` → `osv-scanner`; manual command | Deliberately an optional, non-blocking cross-check. `npm audit` and `pip-audit` are the authoritative dependency gates. Installation/checksum failures fail the job; an OSV scan finding/failure is reported in SARIF and does not fail the workflow. | Explicit lockfile list in workflow |
 | Dependency Review | `security.yml` → `dependency-review` (PR and merge group) | Dependency changes at `moderate` or above, plus license rules in the action config. | `.github/dependency-review-config.yml` |
 | CodeQL | `security.yml` → `codeql` | CodeQL analysis for `javascript-typescript` and `actions`; results publish to GitHub code scanning as a reporting-only gate (analysis failure fails the job, but there is no severity threshold that blocks on findings). | Workflow matrix, pinned CodeQL action |
 
@@ -128,9 +128,9 @@ If an entry is no longer needed, remove it; do not renew by default.
 
 | Location | Entry / finding | Owner | Justification and impact | Review by |
 |---|---|---|---|---|
-| `frontend/client/index.html:44,51` | Semgrep `html.security.audit.missing-integrity.missing-integrity` suppressed inline on the favicon and canonical links | Frontend maintainers | The external `rel="icon"` image and first-party `rel="canonical"` URL are not executable/fetched subresources for which Subresource Integrity applies. The narrow suppressions preserve both links without adding ineffective `integrity` attributes. | 2027-03-29 |
-| `backend/apps/common/heartbeat.py:25` | Semgrep `python.lang.security.audit.dynamic-urllib-use-detected` suppressed inline with `# nosemgrep`; Bandit B310 suppressed inline with `# nosec B310 # URL must start with https://` | Backend maintainers | URL comes from an environment variable and is validated to use `https://` before `urllib.request.urlopen`; only the monitoring heartbeat path is affected. Existing audited inline suppression retained without modifying application code. | 2027-03-29 |
-| `backend/apps/common/upsert.py:40-42` | Bandit B608 (`# nosec B608 # identifiers are quoted model metadata`) on the quoted upsert SQL string | Backend maintainers | Table and column identifiers come from Django model metadata and are quoted with the database backend's `quote_name`; values remain parameterized placeholders. Existing audited inline suppression retained without modifying application code. | 2027-03-29 |
+| `frontend/client/index.html:44,51` | Semgrep `html.security.audit.missing-integrity.missing-integrity` suppression introduced by this PR on the favicon and canonical links | Frontend maintainers | The external `rel="icon"` image and first-party `rel="canonical"` URL are not executable/fetched subresources for which Subresource Integrity applies. The narrow suppressions preserve both links without adding ineffective `integrity` attributes. Introduced in this PR; maintainer/security review and approval must be recorded in the PR review before merge. | 2027-03-29 |
+| `backend/apps/common/heartbeat.py:25` | Semgrep `python.lang.security.audit.dynamic-urllib-use-detected` (`# nosemgrep`) and Bandit B310 (`# nosec B310 # URL must start with https://`) suppressions introduced by this PR | Backend maintainers | URL comes from an environment variable and is validated to use `https://` before `urllib.request.urlopen`; only the monitoring heartbeat path is affected. Introduced in this PR; maintainer/security review and approval must be recorded in the PR review before merge. | 2027-03-29 |
+| `backend/apps/common/upsert.py:40-42` | Bandit B608 (`# nosec B608 # identifiers are quoted model metadata`) suppression introduced by this PR on the quoted upsert SQL string | Backend maintainers | Table and column identifiers come from Django model metadata and are quoted with the database backend's `quote_name`; values remain parameterized placeholders. Introduced in this PR; maintainer/security review and approval must be recorded in the PR review before merge. | 2027-03-29 |
 | `.security/gitleaks.toml` | Public `sonar.projectKey` line and generated/vendored paths | Repository maintainers | The only regex allowlist entry is anchored to the complete public SonarCloud project key line (not a credential). Dependency manifests, migrations and ignore-list files are scanned; only generated/vendored output is path-excluded. | 2027-03-29 |
 | `.security/bandit.yaml` | No global test-ID skips; explicit migration paths and generated/vendored/test path exclusions | Backend maintainers | Runtime scan covers `apps`, `config`, `scripts`; excluded migration/generated/test paths are not runtime application code. | 2027-03-29 |
 | `.security/trivyignore` | No entries | Repository maintainers | No accepted Trivy exceptions; any future entry needs ID, severity, reason, owner and expiry. | 2027-03-29 |
@@ -142,11 +142,11 @@ New blocking rules are baselined before enforcement so pre-existing findings
 are triaged rather than silently suppressed. The baseline process is documented
 in `.security/baselines/README.md` and requires exact fingerprint/content-hash
 matching covering the matched code rather than path/line-only matching. There
-is currently **no active baseline file**. The pre-existing inline suppressions
-are recorded above: the Semgrep dynamic-urllib and Bandit B310 suppressions in
-`backend/apps/common/heartbeat.py`, and the Bandit B608 suppression in
-`backend/apps/common/upsert.py`. Baseline snapshots must never contain secrets
-or be used as a substitute for fixing a finding.
+is currently **no active baseline file**. The inline suppressions introduced
+by this PR and recorded above include the Semgrep dynamic-urllib and Bandit B310
+suppressions in `backend/apps/common/heartbeat.py`, and the Bandit B608
+suppression in `backend/apps/common/upsert.py`. Baseline snapshots must never
+contain secrets or be used as a substitute for fixing a finding.
 
 ## Reporting, response and required GitHub settings
 
