@@ -36,7 +36,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Keep scheduled and manually dispatched audits from queuing behind each
+  # other; runs for the same trigger and ref remain serialized.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 env:

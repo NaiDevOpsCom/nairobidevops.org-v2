@@ -54,8 +54,10 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  # Separate groups per trigger let push/PR/schedule scans run concurrently.
+  # Within the same trigger and ref, a newer commit supersedes the old scan.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   NODE_VERSION: "22"
@@ -174,7 +176,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -189,10 +191,16 @@ jobs:
         id: pip-audit
         run: |
           echo "🔍 Running pip-audit against backend/requirements.txt..."
-          # AUDIT_IGNORES honours backend/pip-audit-ignore.txt (reviewed exceptions only).
-          AUDIT_IGNORES="$(grep -Eo '^[A-Za-z0-9-]+' pip-audit-ignore.txt | sed 's/^/--ignore-vuln /' | tr '\n' ' ')"
+          # Build an argument array from backend/pip-audit-ignore.txt (reviewed
+          # exceptions only). An array avoids unquoted word splitting (SC2086).
+          AUDIT_IGNORES=()
+          while IFS= read -r id; do
+            if [ -n "$id" ]; then
+              AUDIT_IGNORES+=(--ignore-vuln "$id")
+            fi
+          done < <(grep -Eo '^[A-Za-z0-9-]+' pip-audit-ignore.txt || true)
           .venv/bin/pip check
-          .venv/bin/pip-audit -r requirements.txt ${AUDIT_IGNORES}
+          .venv/bin/pip-audit -r requirements.txt "${AUDIT_IGNORES[@]}"
 
   # ------------------------------------------------------------------
   # Backend: Bandit Python SAST (runs in parallel)
@@ -211,7 +219,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -246,7 +254,7 @@ jobs:
           fetch-depth: 1
 
       - name: Setup Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
@@ -323,7 +331,7 @@ jobs:
 
       - name: Upload Semgrep results to Security tab
         if: always()
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: semgrep-results.sarif
 
@@ -391,7 +399,7 @@ jobs:
 
       - name: Upload gitleaks results to Security tab
         if: always()
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: gitleaks-results.sarif
 
@@ -424,7 +432,7 @@ jobs:
             trivy-db-${{ runner.os }}-
 
       - name: Install Trivy v0.70.0
-        uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
           version: v0.70.0
           cache: true
@@ -441,7 +449,7 @@ jobs:
 
       - name: Upload Trivy results to Security tab
         if: always()
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: 'trivy-results.sarif'
 
@@ -506,7 +514,7 @@ jobs:
 
       - name: Upload OSV-Scanner results to Security tab
         if: always() && steps.osv-scan.outputs.report == 'yes'
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: 'osv-scanner-results.sarif'
 
@@ -555,12 +563,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: none
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: "/language:${{matrix.language}}"
