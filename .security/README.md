@@ -92,9 +92,11 @@ managed. Do **not** run `pip install` as root or with
 ```bash
 # Semgrep (isolated; no system Python modification)
 pipx install semgrep==1.190.0
-# or from the committed hash-locked file:
+# or from the committed hash-locked file (the full list is pinned and hashed;
+# `--no-deps` is needed because Semgrep's metadata still pins vulnerable
+# `mcp==1.29.0`, while the lock deliberately installs fixed `mcp==1.30.0`):
 # python3.12 -m venv /tmp/semgrep-venv
-# /tmp/semgrep-venv/bin/pip install --require-hashes --only-binary=:all: \
+# /tmp/semgrep-venv/bin/pip install --no-deps --require-hashes --only-binary=:all: \
 #   -r .security/requirements-semgrep.txt
 # PATH="/tmp/semgrep-venv/bin:$PATH" .security/scripts/scan-all.sh
 

@@ -278,7 +278,10 @@ jobs:
 
       - name: Install Semgrep (hash-locked)
         run: |
-          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: \
+          # The lock pins every package and hash, including patched mcp 1.30.0.
+          # Semgrep 1.190.0 still requires mcp==1.29.0 in its metadata, so let
+          # this explicit lock be authoritative while pip installs the full set.
+          python -m pip install --no-deps --disable-pip-version-check --require-hashes --only-binary=:all: \
             -r .security/requirements-semgrep.txt
 
       - name: Run Semgrep (p/default + .security/semgrep.yml)

@@ -1,2 +1,6 @@
+# Semgrep 1.190.0 pins mcp==1.29.0, which has published security advisories.
+# Keep the patched 1.30.0 override; CI installs this complete hash-locked set
+# with pip --no-deps because the lock explicitly lists every dependency and
+# pip otherwise rejects Semgrep's stale exact pin before the scan can run.
 semgrep==1.190.0
 mcp==1.30.0
