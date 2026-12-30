@@ -7,6 +7,7 @@ on:
 permissions:
   contents: read
   pull-requests: write
+  issues: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -59,7 +60,7 @@ jobs:
               }
             }
 
-            const isBreaking = /\)?!:/.test(title);
+            const isBreaking = /\)!?:/.test(title);
             if (isBreaking && !currentLabels.includes('breaking-change')) {
               toAdd.push('breaking-change');
             } else if (!isBreaking && currentLabels.includes('breaking-change')) {
