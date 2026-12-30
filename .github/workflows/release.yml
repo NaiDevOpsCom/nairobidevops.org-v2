@@ -262,9 +262,6 @@ jobs:
       - name: Bump frontend package.json & create tag
         id: update-version
         if: steps.guard.outputs.skip == 'false' && steps.guard.outputs.tag_only != 'true'
-        # continue-on-error: push failures to protected branches are tolerated.
-        # Setup failures (node, git config) still propagate and fail the step.
-        continue-on-error: true
         env:
           NEW_VERSION: ${{ steps.semver.outputs.new_version }}
           PR_TITLE: ${{ steps.verify-merge.outputs.pr_title }}
@@ -289,28 +286,28 @@ jobs:
             fi
           fi
 
-          # Try to push the version-bump commit. Non-fatal on protected branches:
-          # the tag and GitHub Release are still created below.
+          # Push the version-bump commit first. If branch protection rejects it,
+          # abort before tagging so the release never points at an unmerged commit.
           if ! git push origin HEAD; then
-            echo "::warning::Could not push version bump commit to protected branch."
+            echo "::error::Could not push version bump commit to protected branch — aborting release. Allow GitHub Actions to bypass branch protection or use a token with bypass rights."
+            exit 1
           fi
 
-          # Always create and push the tag so gh release create can reference it.
+          # Create and push the tag only after the bump commit is on the remote branch.
           git tag "v${V}"
           if ! git push origin "v${V}"; then
-            echo "::warning::Could not push tag v${V} — GitHub Release may still create the tag via API."
+            echo "::error::Could not push tag v${V} — aborting release."
+            exit 1
           fi
           printf 'new_version=%s\n' "$V" >> "$GITHUB_OUTPUT"
 
-      # Propagate new_version when:
-      #   (a) recovering from a partial run where the tag exists but the release is missing, or
-      #   (b) the version-bump push was blocked by branch protection (continue-on-error)
-      #       so the output from update-version was never written.
-      - name: Propagate version (tag-only recovery or push-blocked)
+      # Propagate new_version when recovering from a partial run where the tag
+      # already exists on the remote but the release is missing.
+      - name: Propagate version (tag-only recovery)
         id: update-version-recovery
         if: |
           steps.guard.outputs.skip == 'false' &&
-          (steps.guard.outputs.tag_only == 'true' || steps.update-version.outcome == 'failure')
+          steps.guard.outputs.tag_only == 'true'
         env:
           NEW_VERSION: ${{ steps.semver.outputs.new_version }}
         run: |
@@ -482,17 +479,27 @@ jobs:
           # github.* context is injected via env rather than interpolated into
           # the run script, to avoid script injection.
           REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
           NEW_VERSION: ${{ steps.semver.outputs.new_version }}
           PR_TITLE: ${{ steps.verify-merge.outputs.pr_title }}
           PR_NUMBER: ${{ steps.verify-merge.outputs.pr_number }}
         run: |
           RELEASE_TITLE="v${NEW_VERSION}"
           if [ -n "$PR_TITLE" ]; then
-            RELEASE_TITLE="v${NEW_VERSION} — PR #${PR_NUMBER}: ${PR_TITLE}"
+            RELEASE_TITLE="v${NEW_VERSION} - PR #${PR_NUMBER}: ${PR_TITLE}"
           fi
+          # GitHub limits release titles to 256 characters; truncate long PR
+          # titles while keeping code-point counting safe for multibyte text.
+          RELEASE_TITLE=$(node -e '
+            const max = 256;
+            const chars = Array.from(process.argv[1]);
+            process.stdout.write(
+              chars.length > max ? chars.slice(0, max - 3).join("") + "..." : process.argv[1]
+            );
+          ' "$RELEASE_TITLE")
+          # --verify-tag ensures the tag was actually pushed to the remote in the
+          # previous step; without it gh would silently create v${V} from --target.
           gh release create "v${NEW_VERSION}" \
             --repo "$REPO" \
             --title "$RELEASE_TITLE" \
             --notes-file .release-notes.md \
-            --target "$SHA"
+            --verify-tag
