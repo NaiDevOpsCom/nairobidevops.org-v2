@@ -279,6 +279,20 @@ Known limits, by design: titles only (no description), English only, `Network En
 `Systems Engineer` stay `Uncategorised` until an admin promotes them, and `Head of ...` titles are
 classified by their keywords (only director, VP and chief titles are blocked).
 
+## Deduplication (L08B)
+
+`apps/ingest/dedupe.py` is the database-aware dedupe stage. It consumes a `ProcessedJob` from the pure L08A pipeline and stores/reuses `Company`, `Job` and `Posting` rows.
+
+- Rule order: same-source → exact `dedup_key` within 14 days → ambiguous → new job.
+- Same-source repeat: updates `last_seen_at`, resets `missing_runs`, clears `gone_at`; no new job or posting.
+- Cross-source exact match: attaches a new posting to the earliest open (`pending_review`/`active`) job created within the last 14 days (inclusive, anchored on `Job.created_at`); the first-inserted job keeps its page and fields.
+- Ambiguous match (same normalized title/company, different `country-or-remote`): creates a new `pending_review` job and never auto-merges.
+- `record_job(processed, source, now=..., raw_payload=...)` returns `DedupeResult(action, job, posting, created_job, created_posting, ambiguous_with)`. It owns one short transaction and retries once on the expected `IntegrityError` race.
+- No migration is needed: the posting unique constraint, `dedup_key` index and `pending_review` status already exist.
+- L08C owns `SyncRun`, `sync_source`, source health and cache orchestration; L09 owns `missing_runs` expiry. Call `record_job()` per processed record.
+
+Full rules, field mapping and test matrix: [`docs/backend/deduplication.md`](../docs/backend/deduplication.md).
+
 ## Experience level
 
 `Job.experience_level` is derived from the title by the pure function

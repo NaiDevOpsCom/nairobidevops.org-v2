@@ -292,11 +292,12 @@ _KNOWN_PLACES = frozenset(_AFRICA_PLACES | _NON_AFRICA_COUNTRIES | set(_CITY_TO_
 _WORLDWIDE_TERMS = frozenset({"worldwide", "global", "anywhere", "international", "remote"})
 
 
-def _norm_key(text: str) -> str:
+def normalize_dedup_component(text: str) -> str:
+    """Normalize one component of the dedup key (case and whitespace only)."""
     return re.sub(r"\s+", " ", text or "").strip().lower()
 
 
-def _country_or_remote(location: str | None, is_remote: bool) -> str:
+def country_or_remote(location: str | None, is_remote: bool) -> str:
     """Canonical 'country-or-remote' component of the dedup key.
 
     Cities are resolved to their country so ``Nairobi`` and ``Kenya`` hash the
@@ -315,7 +316,11 @@ def compute_dedup_key(title: str, company: str, location: str | None, is_remote:
 
     Matches the documented dedup formula (issue task 7 / System Design §5).
     """
-    payload = f"{_norm_key(title)}|{_norm_key(company)}|{_country_or_remote(location, is_remote)}"
+    payload = (
+        f"{normalize_dedup_component(title)}|"
+        f"{normalize_dedup_component(company)}|"
+        f"{country_or_remote(location, is_remote)}"
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -450,8 +455,8 @@ class ProcessedJob:
 
     Mirrors the writable fields of ``catalog.Job`` that the pipeline can
     compute without a database. ``track`` is ``None`` for ``Uncategorised``
-    jobs; L08C decides how to persist that because ``Job.track`` is
-    non-nullable (default ``core``).
+    jobs; the L08B dedupe stage maps that to the model default ``core`` while
+    ``role_type`` keeps the job out of public listings.
     """
 
     external_id: str

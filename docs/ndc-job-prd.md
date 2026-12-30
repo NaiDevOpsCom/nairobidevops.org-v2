@@ -220,9 +220,12 @@ When any check trips: the run is stored with `anomaly` set and `complete = false
 
 ### De-duplication
 
-1. Same source: unique `(source, external_id)`. A repeat sighting only updates `last_seen_at`.
-2. Cross-source: `dedup_key = sha256(normalized title | normalized company | country-or-remote)`. A match within 14 days attaches the new posting to the existing job. The first-inserted job keeps the page.
-3. Ambiguous matches go to `pending_review`. Never auto-merge them.
+Implemented in `backend/apps/ingest/dedupe.py`; contributor detail is in `docs/backend/deduplication.md`.
+
+1. Same source: unique `(source, external_id)`. A repeat sighting updates `last_seen_at`, resets `missing_runs` to 0 and clears `gone_at`; it never creates another job or posting.
+2. Cross-source: `dedup_key = sha256(normalized title | normalized company | country-or-remote)`. A match against an open (`pending_review`/`active`) job whose `created_at` is within 14 days (inclusive) attaches the new posting to the existing job. The first-inserted job keeps its page and fields.
+3. Ambiguous matches (same normalized title and company, different `country-or-remote`) create a new job in `pending_review` and are never auto-merged. Exact matches take precedence over ambiguity.
+4. Precedence: same-source → exact `dedup_key` → ambiguous → new job.
 
 ---
 
@@ -352,6 +355,7 @@ Confirm this list before building the form (open question O-10).
 | Employer listing | Close date, else 60 days |
 
 - A run with `complete = false` never changes `missing_runs`.
+- A posting seen again resets `missing_runs` to 0 and clears `gone_at`; `first_seen_at` is preserved.
 - When all postings of a job are gone, the job becomes `expired`.
 - Absence-based expiry is applied at the end of each sync. The daily `expire_jobs` handles age and close-date expiry only.
 

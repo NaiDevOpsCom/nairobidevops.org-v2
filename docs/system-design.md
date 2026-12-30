@@ -218,9 +218,9 @@ flowchart TD
   N --> CL["classify_role(title)\nblock list, patterns, Uncategorised default"]
   CL --> EL["Eligibility with stored evidence"]
   EL --> DD{"Dedupe"}
-  DD -->|same source| U["Update last_seen_at"]
+  DD -->|same source| U["Update last_seen_at, reset missing_runs, clear gone_at"]
   DD -->|cross-source within 14 days| A["Attach posting to existing job"]
-  DD -->|ambiguous| PR["pending_review"]
+  DD -->|ambiguous| PR["New job in pending_review, never auto-merge"]
   DD -->|new| ST["Store job + posting"]
   ST --> AN{"Anomaly check\ncount drop, reject ratio,\nwould-expire share"}
   AN -->|anomalous| AX["sync_run.anomaly set, complete=false\nno expiry, alert, admin review"]
@@ -281,7 +281,7 @@ When any check trips: the run is stored with `anomaly` set and `complete = false
 - One function, `classify_role(title)`: non-tech block list first, then word-boundary positive patterns, default `Uncategorised` (hidden publicly, listed weekly for admin promotion). Fixes go in the block list plus a regression test, never in an adapter.
 - Six tracks: Core, Security, Software, Data & AI, Product, QA (rules in the PRD).
 - Eligibility labels: Africa-based, Open worldwide, Unclear, Restricted (hidden by default). Evidence stored. Unsure means Unclear. A separate human Verified badge.
-- Dedupe: unique `(source, external_id)`; cross-source `dedup_key = sha256(normalized title | normalized company | country-or-remote)` within 14 days attaches the posting; ambiguous matches go to `pending_review`.
+- Dedupe: unique `(source, external_id)`; cross-source `dedup_key = sha256(normalized title | normalized company | country-or-remote)` within 14 days (anchored on the existing job's `created_at`, inclusive) attaches the posting to an open job; ambiguous matches (same normalized title/company, different `country-or-remote`) create a new job in `pending_review` and never auto-merge. Same-source repeats update `last_seen_at`, reset `missing_runs` and clear `gone_at`. See `docs/backend/deduplication.md`.
 
 ### Management commands and schedules (UTC)
 
