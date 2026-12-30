@@ -33,61 +33,89 @@ jobs:
           script: |
             const { owner, repo } = context.repo;
             const wr = context.payload.workflow_run || {};
-            let number = null;
+            const baseRepo = `${owner}/${repo}`;
+            const expectedHeadRepo = wr.head_repository?.full_name || '';
+            const expectedBranch = wr.head_branch || '';
+            const expectedSha = wr.head_sha || '';
 
-            const direct = Array.isArray(wr.pull_requests)
-              ? wr.pull_requests.find(pr => pr && Number.isInteger(pr.number))
-              : null;
-            if (direct) number = direct.number;
+            // `workflow_run.head_sha` is the head SHA of the analysed pull
+            // request (not the pull_request merge commit). Every resolved
+            // candidate must match the trusted run metadata exactly; otherwise
+            // we skip instead of mutating an unrelated PR that shares a commit.
+            const matchesRun = (pr) => Boolean(
+              pr &&
+              pr.state === 'open' &&
+              expectedSha &&
+              expectedHeadRepo &&
+              expectedBranch &&
+              pr.head?.sha === expectedSha &&
+              pr.head?.ref === expectedBranch &&
+              pr.head?.repo?.full_name === expectedHeadRepo &&
+              pr.base?.repo?.full_name === baseRepo
+            );
+
+            const candidateNumbers = new Set();
+            for (const pr of Array.isArray(wr.pull_requests) ? wr.pull_requests : []) {
+              if (pr && Number.isInteger(pr.number)) candidateNumbers.add(pr.number);
+            }
 
             // `workflow_run.pull_requests` is empty for pull requests from
             // forks, so resolve by trusted head branch + SHA via the API.
-            if (!number && wr.head_repository?.owner?.login && wr.head_branch) {
+            if (expectedHeadRepo && expectedBranch) {
+              const headOwner = wr.head_repository?.owner?.login;
               try {
                 const prs = await github.paginate(github.rest.pulls.list, {
                   owner,
                   repo,
                   state: 'open',
-                  head: `${wr.head_repository.owner.login}:${wr.head_branch}`,
+                  head: `${headOwner}:${expectedBranch}`,
                   per_page: 100
                 });
-                const match = prs.find(pr => pr.head && pr.head.sha === wr.head_sha);
-                if (match) number = match.number;
+                for (const pr of prs) {
+                  if (matchesRun(pr)) candidateNumbers.add(pr.number);
+                }
               } catch (error) {
                 core.warning(`Could not resolve pull request by head branch: ${error.message}`);
               }
             }
 
-            if (!number && wr.head_sha) {
+            if (expectedSha) {
               try {
                 const { data: prs } = await github.rest.repos.listPullRequestsAssociatedWithCommit({
                   owner,
                   repo,
-                  commit_sha: wr.head_sha,
+                  commit_sha: expectedSha,
                   per_page: 100
                 });
-                const open = prs.find(pr => pr.state === 'open');
-                if (open) number = open.number;
+                for (const pr of prs) {
+                  if (matchesRun(pr)) candidateNumbers.add(pr.number);
+                }
               } catch (error) {
                 core.warning(`Could not resolve pull request by commit: ${error.message}`);
               }
             }
 
-            if (number) {
-              const { data: pr } = await github.rest.pulls.get({
-                owner,
-                repo,
-                pull_number: number
-              });
-              if (pr.state !== 'open') {
-                core.info(`Pull request #${number} is ${pr.state}; skipping automation.`);
-                number = null;
+            let number = null;
+            for (const candidate of candidateNumbers) {
+              try {
+                const { data: pr } = await github.rest.pulls.get({
+                  owner,
+                  repo,
+                  pull_number: candidate
+                });
+                if (matchesRun(pr)) {
+                  number = pr.number;
+                  break;
+                }
+                core.info(`Skipping pull request #${candidate}: head metadata does not match the workflow run.`);
+              } catch (error) {
+                core.warning(`Could not inspect pull request #${candidate}: ${error.message}`);
               }
             }
 
             core.setOutput('number', number ? String(number) : '');
             if (!number) {
-              core.info('No open pull request could be resolved; skipping automation.');
+              core.info('No matching open pull request could be resolved; skipping automation.');
             }
 
       - name: Auto-generate title for staging promotion PRs

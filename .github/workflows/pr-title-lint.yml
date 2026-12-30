@@ -5,6 +5,13 @@ name: PR Title Lint
 # and does not inspect or execute pull request code. The trusted privileged
 # workflow `pr-automation.yml` runs from the default branch via `workflow_run`,
 # validates the title, and writes the result back to the pull request.
+#
+# Accepted limitations:
+# - GitHub may hold fork PR runs for maintainer approval before this bridge
+#   starts; that approval policy is a repository setting, not workflow code.
+# - GitHub does not run `pull_request` workflows while a PR has merge conflicts.
+#   Automation resumes automatically on the next PR event after conflicts are
+#   resolved (for example `synchronize` or `edited`).
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened, labeled, unlabeled]

@@ -6,7 +6,7 @@
     },
     {
       "label": "bug",
-      "headBranch": ["^fix", "^bug"]
+      "headBranch": ["^fix", "^bug", "^hotfix"]
     },
     {
       "label": "documentation",
