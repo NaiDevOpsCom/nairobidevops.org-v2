@@ -1,0 +1,584 @@
+name: PR Automation
+
+# Privileged companion to `pr-title-lint.yml`. `workflow_run` executes the
+# workflow from the default branch with a write token, including for pull
+# requests from forks. Never check out or execute pull request code here; all
+# pull request data is read as API data and only used to call the GitHub API.
+on:
+  workflow_run:
+    workflows: ["PR Title Lint"]
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  checks: write
+
+concurrency:
+  group: PR Automation-${{ github.event.workflow_run.head_repository.full_name || github.repository }}-${{ github.event.workflow_run.head_branch || github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  automate:
+    name: Validate, label, and triage PR
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve pull request number
+        id: resolve_pr
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const { owner, repo } = context.repo;
+            const wr = context.payload.workflow_run || {};
+            let number = null;
+
+            const direct = Array.isArray(wr.pull_requests)
+              ? wr.pull_requests.find(pr => pr && Number.isInteger(pr.number))
+              : null;
+            if (direct) number = direct.number;
+
+            // `workflow_run.pull_requests` is empty for pull requests from
+            // forks, so resolve by trusted head branch + SHA via the API.
+            if (!number && wr.head_repository?.owner?.login && wr.head_branch) {
+              try {
+                const prs = await github.paginate(github.rest.pulls.list, {
+                  owner,
+                  repo,
+                  state: 'open',
+                  head: `${wr.head_repository.owner.login}:${wr.head_branch}`,
+                  per_page: 100
+                });
+                const match = prs.find(pr => pr.head && pr.head.sha === wr.head_sha);
+                if (match) number = match.number;
+              } catch (error) {
+                core.warning(`Could not resolve pull request by head branch: ${error.message}`);
+              }
+            }
+
+            if (!number && wr.head_sha) {
+              try {
+                const { data: prs } = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+                  owner,
+                  repo,
+                  commit_sha: wr.head_sha,
+                  per_page: 100
+                });
+                const open = prs.find(pr => pr.state === 'open');
+                if (open) number = open.number;
+              } catch (error) {
+                core.warning(`Could not resolve pull request by commit: ${error.message}`);
+              }
+            }
+
+            if (number) {
+              const { data: pr } = await github.rest.pulls.get({
+                owner,
+                repo,
+                pull_number: number
+              });
+              if (pr.state !== 'open') {
+                core.info(`Pull request #${number} is ${pr.state}; skipping automation.`);
+                number = null;
+              }
+            }
+
+            core.setOutput('number', number ? String(number) : '');
+            if (!number) {
+              core.info('No open pull request could be resolved; skipping automation.');
+            }
+
+      - name: Auto-generate title for staging promotion PRs
+        id: promotion_title
+        if: steps.resolve_pr.outputs.number != ''
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ steps.resolve_pr.outputs.number }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const { owner, repo } = context.repo;
+            const number = Number(process.env.PR_NUMBER);
+            if (!Number.isInteger(number) || number <= 0) throw new Error('Invalid pull request number.');
+
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+            if (!pr.base || !pr.head) {
+              core.setOutput('updated', 'false');
+              return;
+            }
+
+            const promotionBranches = new Set(['staging', 'pre-staging']);
+            const sameRepo = pr.head.repo && pr.head.repo.full_name === `${owner}/${repo}`;
+            // Only normalize promotion branches from this repository. Fork
+            // branches with the same name are ordinary untrusted PRs.
+            if (pr.base.ref !== 'main' || !sameRepo || !promotionBranches.has(pr.head.ref)) {
+              core.setOutput('updated', 'false');
+              return;
+            }
+
+            const parseVersion = (tag) => {
+              const match = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(tag || '');
+              return match ? match.slice(1).map(Number) : null;
+            };
+
+            const compareVersions = (a, b) => {
+              for (let i = 0; i < 3; i++) {
+                if (a[i] !== b[i]) return a[i] - b[i];
+              }
+              return 0;
+            };
+
+            const incrementVersion = ([major, minor, patch], bump) => {
+              if (bump === 'major') return [major + 1, 0, 0];
+              if (bump === 'minor') return [major, minor + 1, 0];
+              return [major, minor, patch + 1];
+            };
+
+            const getLatestVersion = async () => {
+              const tags = await github.paginate(github.rest.repos.listTags, {
+                owner,
+                repo,
+                per_page: 100
+              });
+              const versions = tags
+                .map(tag => parseVersion(tag.name))
+                .filter(Boolean)
+                .sort(compareVersions);
+              if (versions.length) return versions[versions.length - 1];
+
+              const { data } = await github.rest.repos.getContent({
+                owner,
+                repo,
+                path: 'frontend/package.json',
+                ref: pr.base.sha
+              });
+              if (Array.isArray(data) || typeof data.content !== 'string') {
+                throw new Error('Could not read frontend/package.json from the base commit.');
+              }
+              const packageJson = JSON.parse(Buffer.from(data.content, data.encoding || 'base64').toString('utf8'));
+              return parseVersion(packageJson.version) || [0, 0, 0];
+            };
+
+            const getReleaseBump = async () => {
+              const commits = await github.paginate(github.rest.pulls.listCommits, {
+                owner,
+                repo,
+                pull_number: number,
+                per_page: 100
+              });
+              const messages = commits.map(commit => commit.commit.message || '');
+              if (messages.some(message => /BREAKING CHANGE|^[a-z]+(?:\(.*\))?!: ?/m.test(message))) return 'major';
+              if (messages.some(message => /^feat(\(.*\))?:/m.test(message))) return 'minor';
+              return 'patch';
+            };
+
+            const currentVersion = await getLatestVersion();
+            const nextVersion = incrementVersion(currentVersion, await getReleaseBump()).join('.');
+            const title = (pr.title || '').trim();
+            const branchLike = /^(pre-)?staging(\/.*)?$/i.test(title);
+            const ccPattern = /^(feat|fix|style|content|chore|docs|refactor|ci|build|test|security)(\([^\)]*\))?(!)?:\s+[a-z].*/;
+            const promotionTitlePattern = /^chore:\s+promote\s+(pre-)?staging\s+to\s+main( for v\d+\.\d+\.\d+)?$/i;
+            const expectedTitle = `chore: promote ${pr.head.ref} to main for v${nextVersion}`;
+            const shouldUsePromotionTitle =
+              !title ||
+              branchLike ||
+              !ccPattern.test(title) ||
+              (promotionTitlePattern.test(title) && title !== expectedTitle);
+
+            if (shouldUsePromotionTitle) {
+              await github.rest.pulls.update({
+                owner,
+                repo,
+                pull_number: number,
+                title: expectedTitle
+              });
+              core.info(`Updated pull request #${number} title to the promotion title.`);
+              core.setOutput('updated', 'true');
+            } else {
+              core.setOutput('updated', 'false');
+            }
+
+      - name: Validate PR title and publish trusted check
+        id: validate_title
+        if: steps.resolve_pr.outputs.number != ''
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ steps.resolve_pr.outputs.number }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const { owner, repo } = context.repo;
+            const number = Number(process.env.PR_NUMBER);
+            if (!Number.isInteger(number) || number <= 0) throw new Error('Invalid pull request number.');
+
+            const ALLOWED_TYPES = new Set([
+              'feat', 'fix', 'style', 'content', 'chore', 'docs',
+              'refactor', 'ci', 'build', 'test', 'security'
+            ]);
+            const IGNORED_LABELS = new Set(['automated', 'dependencies']);
+            const CHECK_NAME = 'Validate Conventional Commit';
+            const GITHUB_ACTIONS_APP_ID = 15368;
+            const HEADER_PATTERN = /^(\w*)(?:\((.*)\))?!?: (.*)$/;
+            const SUBJECT_PATTERN = /^[a-z].*/;
+
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+            const title = String(pr.title || '');
+            const labels = (pr.labels || []).map(label => label.name);
+            const ignoredLabel = labels.find(label => IGNORED_LABELS.has(label));
+
+            let state;
+            if (ignoredLabel) {
+              state = {
+                status: 'skipped',
+                conclusion: 'success',
+                title: 'PR title validation skipped',
+                summary: `Validation skipped because the "${ignoredLabel}" label is present.`
+              };
+            } else if (/^\[WIP\]\s/.test(title)) {
+              state = {
+                status: 'wip',
+                conclusion: 'neutral',
+                title: 'PR title validation skipped for WIP',
+                summary: 'Title starts with "[WIP]"; update the title when ready for review.'
+              };
+            } else {
+              const match = HEADER_PATTERN.exec(title);
+              const type = match ? match[1] : '';
+              const subject = match ? match[3] : '';
+              let invalidReason = '';
+
+              if (!match) {
+                invalidReason = 'Use the format `<type>(optional-scope)!: <subject>`, for example `feat: add search filter`.';
+              } else if (!type || !ALLOWED_TYPES.has(type)) {
+                invalidReason = `The title type must be one of: ${[...ALLOWED_TYPES].join(', ')}.`;
+              } else if (!subject) {
+                invalidReason = 'The title must include a non-empty subject after ": ".';
+              } else {
+                const subjectMatch = SUBJECT_PATTERN.exec(subject);
+                if (!subjectMatch || subjectMatch[0].length !== subject.length) {
+                  invalidReason = 'The subject must start with a lowercase letter.';
+                }
+              }
+
+              if (invalidReason) {
+                state = {
+                  status: 'invalid',
+                  conclusion: 'failure',
+                  title: 'PR title does not follow Conventional Commits',
+                  summary: invalidReason
+                };
+              } else {
+                state = {
+                  status: 'valid',
+                  conclusion: 'success',
+                  title: 'PR title is valid',
+                  summary: 'The pull request title matches the required Conventional Commit format.'
+                };
+              }
+            }
+
+            const output = { title: state.title, summary: state.summary };
+            const ref = pr.head.sha;
+            let existing = null;
+            try {
+              const { data } = await github.rest.checks.listForRef({
+                owner,
+                repo,
+                ref,
+                check_name: CHECK_NAME,
+                filter: 'latest',
+                per_page: 100
+              });
+              existing = (data.check_runs || []).find(run =>
+                run.name === CHECK_NAME && run.app && run.app.id === GITHUB_ACTIONS_APP_ID
+              ) || null;
+            } catch (error) {
+              core.warning(`Could not list existing check runs: ${error.message}`);
+            }
+
+            const payload = {
+              status: 'completed',
+              conclusion: state.conclusion,
+              completed_at: new Date().toISOString(),
+              output
+            };
+            if (existing) {
+              await github.rest.checks.update({
+                owner,
+                repo,
+                check_run_id: existing.id,
+                ...payload
+              });
+            } else {
+              await github.rest.checks.create({
+                owner,
+                repo,
+                name: CHECK_NAME,
+                head_sha: ref,
+                ...payload
+              });
+            }
+
+            core.setOutput('status', state.status);
+
+      - name: Sync file, branch, and title labels
+        id: sync_labels
+        if: steps.resolve_pr.outputs.number != ''
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ steps.resolve_pr.outputs.number }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const { owner, repo } = context.repo;
+            const number = Number(process.env.PR_NUMBER);
+            if (!Number.isInteger(number) || number <= 0) throw new Error('Invalid pull request number.');
+
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner,
+              repo,
+              pull_number: number,
+              per_page: 100
+            });
+            const filenames = files.map(file => file.filename);
+
+            const defaultBranch = context.payload.repository.default_branch || 'main';
+            const { data: configFile } = await github.rest.repos.getContent({
+              owner,
+              repo,
+              path: '.github/label-rules.json',
+              ref: defaultBranch
+            });
+            if (Array.isArray(configFile) || typeof configFile.content !== 'string') {
+              throw new Error('Could not read .github/label-rules.json from the default branch.');
+            }
+            const config = JSON.parse(
+              Buffer.from(configFile.content, configFile.encoding || 'base64').toString('utf8')
+            );
+
+            const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const globToRegExp = (glob) => {
+              let pattern = '';
+              for (let i = 0; i < glob.length; i++) {
+                const ch = glob[i];
+                if (ch === '*') {
+                  if (glob[i + 1] === '*') {
+                    i++;
+                    if (glob[i + 1] === '/') {
+                      i++;
+                      pattern += '(?:.*/)?';
+                    } else {
+                      pattern += '.*';
+                    }
+                  } else {
+                    pattern += '[^/]*';
+                  }
+                } else if (ch === '?') {
+                  pattern += '[^/]';
+                } else {
+                  pattern += escapeRegExp(ch);
+                }
+              }
+              return new RegExp(`^${pattern}$`);
+            };
+
+            const desired = new Set();
+            const managed = new Set();
+
+            for (const rule of config.fileRules || []) {
+              if (!rule || typeof rule.label !== 'string') continue;
+              managed.add(rule.label);
+              const branchMatch = Array.isArray(rule.headBranch)
+                && rule.headBranch.some(pattern => new RegExp(pattern).test(pr.head.ref || ''));
+              const fileMatch = Array.isArray(rule.changedFiles)
+                && rule.changedFiles.some(glob => {
+                  const regex = globToRegExp(glob);
+                  return filenames.some(filename => regex.test(filename));
+                });
+              if (branchMatch || fileMatch) desired.add(rule.label);
+            }
+
+            const title = String(pr.title || '').trim().toLowerCase();
+            for (const rule of config.titleRules || []) {
+              if (!rule || typeof rule.label !== 'string' || typeof rule.pattern !== 'string') continue;
+              managed.add(rule.label);
+              if (new RegExp(rule.pattern).test(title)) desired.add(rule.label);
+            }
+
+            if (config.breakingChange && typeof config.breakingChange.label === 'string'
+                && typeof config.breakingChange.pattern === 'string') {
+              managed.add(config.breakingChange.label);
+              if (new RegExp(config.breakingChange.pattern).test(title)) {
+                desired.add(config.breakingChange.label);
+              }
+            }
+
+            const current = (pr.labels || []).map(label => label.name);
+            const toAdd = [...desired].filter(label => !current.includes(label));
+            const toRemove = current.filter(label => managed.has(label) && !desired.has(label));
+
+            if (toAdd.length > 0) {
+              await github.rest.issues.addLabels({
+                owner,
+                repo,
+                issue_number: number,
+                labels: toAdd
+              });
+            }
+
+            for (const label of toRemove) {
+              try {
+                await github.rest.issues.removeLabel({
+                  owner,
+                  repo,
+                  issue_number: number,
+                  name: label
+                });
+              } catch (error) {
+                if (error.status !== 404) throw error;
+              }
+            }
+
+      - name: Post or clear title lint help comment
+        id: lint_comment
+        if: steps.resolve_pr.outputs.number != ''
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ steps.resolve_pr.outputs.number }}
+          TITLE_STATUS: ${{ steps.validate_title.outputs.status }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const { owner, repo } = context.repo;
+            const number = Number(process.env.PR_NUMBER);
+            const status = process.env.TITLE_STATUS;
+            if (!Number.isInteger(number) || number <= 0) throw new Error('Invalid pull request number.');
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: number,
+              per_page: 100
+            });
+            const existing = comments.find(comment =>
+              comment.user?.login === 'github-actions[bot]' &&
+              typeof comment.body === 'string' &&
+              comment.body.includes('Conventional Commits')
+            );
+
+            if (status === 'invalid') {
+              const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+              const title = String(pr.title || '').replace(/`/g, "'").replace(/[\r\n]+/g, ' ').slice(0, 300);
+              const body = [
+                'Thanks for opening this PR! The title doesn\'t match our required format.',
+                '',
+                '**PR titles must follow [Conventional Commits](https://www.conventionalcommits.org/):**',
+                '',
+                '| Type | Example |',
+                '|------|---------|',
+                '| `feat:` | `feat: add speaker search filter` |',
+                '| `fix:` | `fix: resolve mobile nav overflow` |',
+                '| `chore:` | `chore: update dependencies` |',
+                '| `docs:` | `docs: update contributing guide` |',
+                '| `refactor:` | `refactor: extract SpeakerCard component` |',
+                '| `ci:` | `ci: speed up build workflow` |',
+                '| `build:` | `build: bump vite to v6` |',
+                '| `test:` | `test: add SpeakerCard unit tests` |',
+                '| `security:` | `security: fix XSS in search input` |',
+                '',
+                '**Current title:** `' + title + '`',
+                '',
+                '**Tip:** You can edit the title directly in this PR\'s title field above.',
+                'No need to close and reopen — just edit and the check will re-run.'
+              ].join('\n');
+
+              if (existing) {
+                if (existing.body !== body) {
+                  await github.rest.issues.updateComment({
+                    owner,
+                    repo,
+                    comment_id: existing.id,
+                    body
+                  });
+                }
+              } else {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: number,
+                  body
+                });
+              }
+            } else if (existing) {
+              await github.rest.issues.deleteComment({
+                owner,
+                repo,
+                comment_id: existing.id
+              });
+            }
+
+      - name: Post or clear missing primary label comment
+        id: missing_label_comment
+        if: steps.resolve_pr.outputs.number != ''
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ steps.resolve_pr.outputs.number }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const { owner, repo } = context.repo;
+            const number = Number(process.env.PR_NUMBER);
+            if (!Number.isInteger(number) || number <= 0) throw new Error('Invalid pull request number.');
+
+            // Fetch fresh labels after the label sync step above.
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+            const labelNames = (pr.labels || []).map(label => label.name);
+            const primaryLabels = [
+              'feature', 'bug', 'documentation', 'refactor', 'tests',
+              'security', 'ci/cd', 'dependencies', 'breaking-change',
+              'backend', 'frontend'
+            ];
+            const found = primaryLabels.filter(label => labelNames.includes(label));
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: number,
+              per_page: 100
+            });
+            const existing = comments.find(comment =>
+              comment.user?.login === 'github-actions[bot]' &&
+              typeof comment.body === 'string' &&
+              comment.body.includes('🏷️ Label Required')
+            );
+
+            if (found.length === 0) {
+              const body = `## 🏷️ Label Required\n\nThis pull request doesn't have any of the primary labels yet. Please add one of the following labels so it can be properly categorised:\n\n${primaryLabels.map(label => `- \`${label}\``).join('\n')}\n\n_You can add a label by clicking the "Labels" section to the right._`;
+
+              if (existing) {
+                if (existing.body !== body) {
+                  await github.rest.issues.updateComment({
+                    owner,
+                    repo,
+                    comment_id: existing.id,
+                    body
+                  });
+                }
+              } else {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: number,
+                  body
+                });
+              }
+            } else if (existing) {
+              await github.rest.issues.deleteComment({
+                owner,
+                repo,
+                comment_id: existing.id
+              });
+            }
