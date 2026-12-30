@@ -262,12 +262,13 @@ jobs:
       - name: Bump frontend package.json & create tag
         id: update-version
         if: steps.guard.outputs.skip == 'false' && steps.guard.outputs.tag_only != 'true'
-        # continue-on-error: only git push failures are tolerated (via explicit exit 1
-        # below). Setup failures (node, git config) propagate normally and fail the step
-        # without triggering the push-blocked recovery path.
+        # continue-on-error: push failures to protected branches are tolerated.
+        # Setup failures (node, git config) still propagate and fail the step.
         continue-on-error: true
         env:
           NEW_VERSION: ${{ steps.semver.outputs.new_version }}
+          PR_TITLE: ${{ steps.verify-merge.outputs.pr_title }}
+          PR_NUMBER: ${{ steps.verify-merge.outputs.pr_number }}
         run: |
           V="$NEW_VERSION"
 
@@ -281,17 +282,23 @@ jobs:
           git add frontend/package.json
           # Only commit when there are actual staged changes; let real commit errors propagate.
           if ! git diff --cached --quiet; then
-            git commit -m "chore: release v${V}"
+            if [ -n "$PR_TITLE" ]; then
+              git commit -m "chore: release v${V}" -m "Merged PR #${PR_NUMBER}: ${PR_TITLE}"
+            else
+              git commit -m "chore: release v${V}"
+            fi
           fi
-          # Let push failures propagate so continue-on-error and recovery logic work as intended.
+
+          # Try to push the version-bump commit. Non-fatal on protected branches:
+          # the tag and GitHub Release are still created below.
           if ! git push origin HEAD; then
-            echo "::warning::Could not push version bump to protected branch — tag and release will still be created."
-            exit 1
+            echo "::warning::Could not push version bump commit to protected branch."
           fi
+
+          # Always create and push the tag so gh release create can reference it.
           git tag "v${V}"
           if ! git push origin "v${V}"; then
-            echo "::warning::Could not push tag v${V} — GitHub Release will still be created."
-            exit 1
+            echo "::warning::Could not push tag v${V} — GitHub Release may still create the tag via API."
           fi
           printf 'new_version=%s\n' "$V" >> "$GITHUB_OUTPUT"
 
@@ -444,6 +451,8 @@ jobs:
         env:
           REF: ${{ github.ref }}
           NEW_VERSION: ${{ steps.semver.outputs.new_version }}
+          PR_TITLE: ${{ steps.verify-merge.outputs.pr_title }}
+          PR_NUMBER: ${{ steps.verify-merge.outputs.pr_number }}
         run: |
           # Detect which branch triggered the release
           if [[ "$REF" == refs/heads/hotfix/* ]]; then
@@ -458,7 +467,11 @@ jobs:
           if git diff --cached --quiet; then
             echo "No CHANGELOG changes"
           else
-            git commit -m "chore: update CHANGELOG for v${NEW_VERSION}"
+            if [ -n "$PR_TITLE" ]; then
+              git commit -m "chore: update CHANGELOG for v${NEW_VERSION}" -m "Merged PR #${PR_NUMBER}: ${PR_TITLE}"
+            else
+              git commit -m "chore: update CHANGELOG for v${NEW_VERSION}"
+            fi
             git push origin "$TARGET_BRANCH"
           fi
 
@@ -471,9 +484,15 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
           NEW_VERSION: ${{ steps.semver.outputs.new_version }}
+          PR_TITLE: ${{ steps.verify-merge.outputs.pr_title }}
+          PR_NUMBER: ${{ steps.verify-merge.outputs.pr_number }}
         run: |
+          RELEASE_TITLE="v${NEW_VERSION}"
+          if [ -n "$PR_TITLE" ]; then
+            RELEASE_TITLE="v${NEW_VERSION} — PR #${PR_NUMBER}: ${PR_TITLE}"
+          fi
           gh release create "v${NEW_VERSION}" \
             --repo "$REPO" \
-            --title "v${NEW_VERSION}" \
+            --title "$RELEASE_TITLE" \
             --notes-file .release-notes.md \
             --target "$SHA"
