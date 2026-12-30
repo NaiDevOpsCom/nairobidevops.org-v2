@@ -1,0 +1,70 @@
+{
+  "fileRules": [
+    {
+      "label": "feature",
+      "headBranch": ["^feat", "^feature"]
+    },
+    {
+      "label": "bug",
+      "headBranch": ["^fix", "^bug", "^hotfix"]
+    },
+    {
+      "label": "documentation",
+      "changedFiles": ["docs/**", "**/*.md", "frontend/CONTENT_GUIDE.md"],
+      "headBranch": ["^docs", "^doc"]
+    },
+    {
+      "label": "ci/cd",
+      "changedFiles": [".github/workflows/**", ".github/actions/**"]
+    },
+    {
+      "label": "dependencies",
+      "headBranch": ["^dependabot"],
+      "changedFiles": ["frontend/package.json", "frontend/package-lock.json"]
+    },
+    {
+      "label": "refactor",
+      "headBranch": ["^refactor", "^chore"]
+    },
+    {
+      "label": "tests",
+      "changedFiles": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.spec.ts",
+        "**/__tests__/**"
+      ]
+    },
+    {
+      "label": "security",
+      "changedFiles": [
+        "docs/frontend/security/**",
+        "**/*security*",
+        "frontend/security-policy.json"
+      ]
+    },
+    {
+      "label": "backend",
+      "changedFiles": ["backend/**"]
+    },
+    {
+      "label": "frontend",
+      "changedFiles": ["frontend/**"]
+    }
+  ],
+  "titleRules": [
+    { "label": "feature", "pattern": "^feat(?:\\([^)]*\\))?!?:\\s" },
+    { "label": "bug", "pattern": "^fix(?:\\([^)]*\\))?!?:\\s" },
+    { "label": "documentation", "pattern": "^docs(?:\\([^)]*\\))?!?:\\s" },
+    { "label": "refactor", "pattern": "^refactor(?:\\([^)]*\\))?!?:\\s" },
+    { "label": "refactor", "pattern": "^chore(?:\\([^)]*\\))?!?:\\s" },
+    { "label": "ci/cd", "pattern": "^ci(?:\\([^)]*\\))?!?:\\s" },
+    { "label": "dependencies", "pattern": "^build(?:\\(deps(?:-dev)?\\))?!?:\\s" },
+    { "label": "tests", "pattern": "^test(?:\\([^)]*\\))?!?:\\s" },
+    { "label": "security", "pattern": "^security(?:\\([^)]*\\))?!?:\\s" }
+  ],
+  "breakingChange": {
+    "label": "breaking-change",
+    "pattern": "^[a-z]+(?:\\([^)]*\\))?!:"
+  }
+}
