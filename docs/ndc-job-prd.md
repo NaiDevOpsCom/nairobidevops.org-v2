@@ -220,9 +220,12 @@ When any check trips: the run is stored with `anomaly` set and `complete = false
 
 ### De-duplication
 
-1. Same source: unique `(source, external_id)`. A repeat sighting only updates `last_seen_at`.
-2. Cross-source: `dedup_key = sha256(normalized title | normalized company | country-or-remote)`. A match within 14 days attaches the new posting to the existing job. The first-inserted job keeps the page.
-3. Ambiguous matches go to `pending_review`. Never auto-merge them.
+Implemented in `backend/apps/ingest/dedupe.py`; contributor detail is in `docs/backend/deduplication.md`.
+
+1. Same source: unique `(source, external_id)`. A repeat sighting updates `last_seen_at`; on a clean complete non-anomalous run it resets `missing_runs` to 0, clears `gone_at`, and returns an `expired` canonical job to `pending_review` (clearing `expired_at`, never auto-active). It never creates another job or posting. Incomplete or anomalous runs do not reset expiry state.
+2. Cross-source: `dedup_key = sha256(normalized title | normalized company | country-or-remote)`. A match against an open (`pending_review`/`active`) job whose `created_at` is in the inclusive window `[now - 14 days, now]` attaches the new posting to the existing job, provided the job has no posting from the incoming source yet. Future-dated candidates are excluded. The first-inserted job keeps its page and fields.
+3. Ambiguous matches (same normalized title and company, different `country-or-remote`) create a new job in `pending_review` and are never auto-merged. Exact matches take precedence over ambiguity. Distinct `external_id` listings from one source create separate jobs.
+4. Precedence: same-source → exact `dedup_key` → ambiguous → new job.
 
 ---
 
@@ -341,7 +344,7 @@ Confirm this list before building the form (open question O-10).
 
 ### Status machine
 
-`pending_review → active → expired → archived`; `rejected` is reachable only from `pending_review`.
+`pending_review → active → expired → archived`; `rejected` is reachable only from `pending_review`. An `expired` job returns to `pending_review` when one of its postings is seen again on a clean complete, non-anomalous run; `rejected` and `archived` stay closed.
 
 ### Expiry rules
 
@@ -351,7 +354,8 @@ Confirm this list before building the form (open question O-10).
 | Rolling-window source (for example RSS) | Never by absence; only by age (45 days) or close date |
 | Employer listing | Close date, else 60 days |
 
-- A run with `complete = false` never changes `missing_runs`.
+- A run with `complete = false` never changes `missing_runs` and never resets seen-posting expiry state.
+- Only a clean complete non-anomalous run resets `missing_runs` to 0 and clears `gone_at` for postings seen in that run; `first_seen_at` is preserved. L08C defers this until run completeness/anomaly status is known and does not reset on partial, failed, skipped or anomalous runs.
 - When all postings of a job are gone, the job becomes `expired`.
 - Absence-based expiry is applied at the end of each sync. The daily `expire_jobs` handles age and close-date expiry only.
 

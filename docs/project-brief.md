@@ -54,9 +54,11 @@ Nairobi DevOps Community · 22 December 2026 (admin access hardening)
 
 ## Deduplication
 
-1. Same source: UNIQUE (source, external_id). A repeat sighting only updates `last_seen_at`.
-2. Cross-source: `dedup_key = sha256(normalized title | normalized company | country-or-remote)`; a match within 14 days attaches the new posting to the existing job. First-inserted job keeps the page.
-3. Ambiguous matches go to `pending_review`. Never auto-merge them.
+Implemented in `backend/apps/ingest/dedupe.py`; contributor detail is in `docs/backend/deduplication.md`.
+
+1. Same source: UNIQUE (source, external_id). A repeat sighting updates `last_seen_at`; on a clean complete non-anomalous run it resets `missing_runs` to 0, clears `gone_at`, and returns an `expired` canonical job to `pending_review` (clearing `expired_at`, never auto-active). Incomplete or anomalous runs do not reset expiry state. It never creates another job or posting.
+2. Cross-source: `dedup_key = sha256(normalized title | normalized company | country-or-remote)`; a match against an open (`pending_review`/`active`) job whose `created_at` is in the inclusive window `[now - 14 days, now]` attaches the new posting to the existing job, provided the job has no posting from the incoming source yet. Future-dated candidates are excluded. First-inserted job keeps its page and fields.
+3. Ambiguous matches (same normalized title and company, different `country-or-remote`) create a new job in `pending_review` and are never auto-merged. Exact matches take precedence over ambiguity. Distinct `external_id` listings from one source create separate jobs.
 
 ## Database
 

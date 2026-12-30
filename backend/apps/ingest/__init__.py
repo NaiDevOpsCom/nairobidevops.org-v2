@@ -9,6 +9,9 @@ Public API of the L08A pipeline stage:
 * :func:`normalize.normalize_job` - text and HTML cleaning (salary parsing is
   performed inside :func:`pipeline.process`)
 * :func:`normalize.strip_html` - HTML-to-plain-text helper
+
+The database-aware L08B dedupe stage lives in :mod:`apps.ingest.dedupe`; it is
+imported directly so this package's pure L08A imports stay Django-free.
 """
 
 from __future__ import annotations

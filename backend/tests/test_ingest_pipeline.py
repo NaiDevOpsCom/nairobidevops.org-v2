@@ -10,7 +10,12 @@ from datetime import UTC, datetime
 
 import pytest
 
-from apps.ingest.pipeline import ProcessedJob, process
+from apps.ingest.pipeline import (
+    ProcessedJob,
+    country_or_remote,
+    normalize_dedup_component,
+    process,
+)
 from apps.ingest.validate import Rejection, validate_job
 from apps.sources.models import NormalizedJob
 
@@ -315,6 +320,16 @@ def test_process_dedup_key_changes_with_company() -> None:
     assert isinstance(r1, ProcessedJob)
     assert isinstance(r2, ProcessedJob)
     assert r1.dedup_key != r2.dedup_key
+
+
+def test_dedup_component_normalization_is_shared_and_stable() -> None:
+    assert normalize_dedup_component("  Senior   DevOps\tEngineer ") == "senior devops engineer"
+    assert normalize_dedup_component("Acme  Ltd") == "acme ltd"
+    assert normalize_dedup_component("") == ""
+    assert country_or_remote("Nairobi, Kenya", True) == "kenya"
+    assert country_or_remote("Berlin, Germany", True) == "germany"
+    assert country_or_remote("", True) == "remote"
+    assert country_or_remote("", False) == "unknown"
 
 
 # ── salary canonicalization ─────────────────────────────────────────────────

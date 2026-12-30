@@ -1,8 +1,12 @@
 # NDC Jobs Backend (Django)
 
-Task Plan v3.1 steps **L1 to L6**: settings, mount parity, models and migrations, the role
-classifier and the eligibility rules, plus the fetch budget from L7. Collectors, pipeline, the
-real API and pages are not here yet (L4a and the rest of L7 onwards). Source of truth: System Design v2.1, Task Plan v3.1.
+Task Plan v3.1 through **L08B**: settings, mount parity, models and migrations, the role
+classifier and eligibility rules, fetch budget and source configuration/Remotive collector (L7), the
+pure ingest pipeline (L08A) and database dedupe (L08B). Shared utilities, health endpoints, cache
+and the admin foundation are also present. Still to come: `sync_source`/`SyncRun` orchestration
+(L08C), anomaly breaker (L08D), expiry (L09), We Work Remotely collector (L10), the real jobs
+API/pages (L11/L12/L15), remaining commands and notifications/submissions (L14/L16). Source of
+truth: System Design v2.1, Task Plan v3.1.
 
 ## What is in the scaffold
 
@@ -11,10 +15,11 @@ real API and pages are not here yet (L4a and the rest of L7 onwards). Source of 
 | `config/bootstrap.py` | The one shared bootstrap: loads the env file, installs the PyMySQL shim. Used by `manage.py`, WSGI, pytest and mypy |
 | `config/settings/` | `base`, `local`, `production` (used for staging and production). Selected by `DJANGO_ENV` |
 | `config/urls.py` | Secret-path admin first, catalog routes, slug catch-all reserved for last |
-| `apps/common/` | `MonitoredCommand` (heartbeat, `GET_LOCK`, JSON log line), `heartbeat.ping`, `check_setup` smoke command, `netsafe.safe_fetch` (the only way to fetch an untrusted URL) |
-| `apps/catalog/` | `/health` (keeps the `python` key; 503 if the DB is down) |
-| `apps/sources/` | `budget` (daily fetch budget per source). Collectors arrive from L7 |
-| `apps/{ingest,notify,stats,submissions}/` | App shells, filled from L4 on |
+| `apps/common/` | `MonitoredCommand` (heartbeat, `GET_LOCK`, JSON log line), `heartbeat.ping`, `check_setup`, `netsafe.safe_fetch`, rate limiting, cache keys/versioning, disk usage |
+| `apps/catalog/` | Models/migrations, admin and moderation, `/health` and freshness endpoints, stub API, cache invalidation signals |
+| `apps/sources/` | Source configuration schema/loader, daily fetch budget, Remotive collector and normalized-job contract. We Work Remotely arrives in L10 |
+| `apps/ingest/` | Pure L08A pipeline (`validate`, `normalize`, `classify`, `eligibility`, `pipeline`) and database-aware L08B `dedupe` |
+| `apps/{notify,stats,submissions}/` | Models/admin shells; notification and submission workflows arrive later |
 | `deploy/passenger_wsgi.py.example` | Template for the server app root (Phase D, do not deploy yet) |
 | `requirements*.in / .txt` | Hash-pinned lockfiles, wheels-only install |
 
@@ -160,7 +165,9 @@ MySQL 8 authentication.
 
 ## Next steps (docs/task-plan.md)
 
-L4 models and migrations (plus `email_outbox`, `rate_limit_hit`, and the CI check rejecting column drops or renames), then L4a common utilities (`ratelimit` is done; `safe_fetch` and the cache helpers remain), L5 classifier.
+L08C `sync_source` and `SyncRun` orchestration, then L08D anomaly breaker, L09 expiry, L10 We Work
+Remotely collector, L11/L12 real API and pages, and the remaining L14/L16 commands and submission
+workflows. The admin foundation is already in place (TOTP and remaining queues land later).
 
 ## Rate limiting (L4a)
 
@@ -278,6 +285,21 @@ adapter. The golden set must stay above 95% (it is 100% today); see `test_golden
 Known limits, by design: titles only (no description), English only, `Network Engineer` and
 `Systems Engineer` stay `Uncategorised` until an admin promotes them, and `Head of ...` titles are
 classified by their keywords (only director, VP and chief titles are blocked).
+
+## Deduplication (L08B)
+
+`apps/ingest/dedupe.py` is the database-aware dedupe stage. It consumes a `ProcessedJob` from the pure L08A pipeline and stores/reuses `Company`, `Job` and `Posting` rows.
+
+- Rule order: same-source → exact `dedup_key` within `[now - 14 days, now]` → ambiguous → new job.
+- Same-source repeat: updates `last_seen_at`; only on a clean complete non-anomalous run resets `missing_runs`, clears `gone_at` and returns an `expired` job to `pending_review` (never auto-active; rejected/archived stay closed). No new job or posting.
+- Cross-source exact match: attaches a new posting to the earliest open (`pending_review`/`active`) job created in the inclusive window ending at `now`, provided the job has no posting from the incoming source yet. Future-dated candidates are excluded; the first-inserted job keeps its page and fields.
+- Ambiguous match (same normalized title/company, different `country-or-remote`): creates a new `pending_review` job and never auto-merges. Candidate rows are locked with `select_for_update()`.
+- `record_job(processed, source, now=..., raw_payload=..., reset_expiry_state=...)` returns `DedupeResult(action, job, posting, created_job, created_posting, ambiguous_with)`. L08C passes `reset_expiry_state=False` while a run outcome is unknown, then calls `finalize_seen_postings()` only after a clean complete non-anomalous run. `record_job()` owns one short transaction and retries once on the expected `IntegrityError` or MySQL deadlock race.
+- Cache: `Job.save()` bumps on create/reopen; `EXACT_MATCH` needs an explicit bump when `created_posting` is true; same-source posting-only updates do not need one.
+- No migration is needed: the posting unique constraint, `dedup_key` index and `pending_review` status already exist.
+- L08C owns `SyncRun`, `sync_source`, source health and cache orchestration; L09 owns source-specific expiry (`missing_runs` for complete-snapshot sources only). Call `record_job()` per processed record.
+
+Full rules, field mapping and test matrix: [`docs/backend/deduplication.md`](../docs/backend/deduplication.md).
 
 ## Experience level
 

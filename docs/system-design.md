@@ -218,9 +218,9 @@ flowchart TD
   N --> CL["classify_role(title)\nblock list, patterns, Uncategorised default"]
   CL --> EL["Eligibility with stored evidence"]
   EL --> DD{"Dedupe"}
-  DD -->|same source| U["Update last_seen_at"]
-  DD -->|cross-source within 14 days| A["Attach posting to existing job"]
-  DD -->|ambiguous| PR["pending_review"]
+  DD -->|same source| U["Update last_seen_at; on clean run reset expiry and reopen expired job"]
+  DD -->|cross-source in [now - 14d, now]| A["Attach posting to existing job"]
+  DD -->|ambiguous| PR["New job in pending_review, never auto-merge"]
   DD -->|new| ST["Store job + posting"]
   ST --> AN{"Anomaly check\ncount drop, reject ratio,\nwould-expire share"}
   AN -->|anomalous| AX["sync_run.anomaly set, complete=false\nno expiry, alert, admin review"]
@@ -254,9 +254,10 @@ flowchart TD
 
 ### Status and expiry
 
-- Status: `pending_review → active → expired → archived`; `rejected` from `pending_review`.
+- Status: `pending_review → active → expired → archived`; `rejected` from `pending_review`. An `expired` job returns to `pending_review` when a posting is seen again on a clean complete, non-anomalous run; `rejected` and `archived` stay closed.
 - Complete-snapshot sources: a posting is gone after two consecutive complete runs that omit it. Rolling-window sources (RSS) never expire by absence, only by age (45 days) or close date. Employer listings: close date, else 60 days.
-- A run with `complete = false` never changes `missing_runs`. A failed, partial, skipped or anomalous fetch never expires anything.
+- A run with `complete = false` never changes `missing_runs` and never resets seen-posting expiry state. A failed, partial, skipped or anomalous fetch never expires anything.
+- Only a clean complete non-anomalous run resets `missing_runs` to 0 and clears `gone_at` for postings seen in that run; `first_seen_at` is preserved. L08C defers this until the run outcome is known.
 - Absence-based expiry is applied at the end of each sync run. `expire_jobs` (daily) handles age and close-date expiry only.
 
 ### Anomaly circuit breaker
@@ -281,7 +282,7 @@ When any check trips: the run is stored with `anomaly` set and `complete = false
 - One function, `classify_role(title)`: non-tech block list first, then word-boundary positive patterns, default `Uncategorised` (hidden publicly, listed weekly for admin promotion). Fixes go in the block list plus a regression test, never in an adapter.
 - Six tracks: Core, Security, Software, Data & AI, Product, QA (rules in the PRD).
 - Eligibility labels: Africa-based, Open worldwide, Unclear, Restricted (hidden by default). Evidence stored. Unsure means Unclear. A separate human Verified badge.
-- Dedupe: unique `(source, external_id)`; cross-source `dedup_key = sha256(normalized title | normalized company | country-or-remote)` within 14 days attaches the posting; ambiguous matches go to `pending_review`.
+- Dedupe: unique `(source, external_id)`; cross-source `dedup_key = sha256(normalized title | normalized company | country-or-remote)` in the inclusive window `[now - 14 days, now]` (anchored on the existing job's `created_at`) attaches the posting to an open job that has no posting from the incoming source yet; ambiguous matches (same normalized title/company, different `country-or-remote`) create a new job in `pending_review` and never auto-merge. A same-source repeat updates `last_seen_at`; only a clean complete non-anomalous run resets `missing_runs`/`gone_at` and reopens an expired job to `pending_review` (never auto-active; rejected/archived stay closed). See `docs/backend/deduplication.md`.
 
 ### Management commands and schedules (UTC)
 
