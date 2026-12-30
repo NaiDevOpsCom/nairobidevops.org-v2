@@ -6,14 +6,17 @@ constraint, row locks and transactions.
 
 from __future__ import annotations
 
+import hashlib
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from django.db import close_old_connections, connection
+from django.db import OperationalError, close_old_connections, connection
 
 from apps.catalog.models import Company, Job, Posting, Source
-from apps.ingest.dedupe import DedupeAction, record_job
+from apps.ingest import dedupe
+from apps.ingest.dedupe import DedupeAction, DedupeResult, finalize_seen_postings, record_job
 from apps.ingest.pipeline import ProcessedJob, process
 from apps.sources.models import NormalizedJob
 
@@ -44,6 +47,36 @@ def make_processed(**overrides: object) -> ProcessedJob:
     result = process(NormalizedJob.model_validate(data), source_slug)
     assert isinstance(result, ProcessedJob)
     return result
+
+
+def run_in_threads(
+    workers: list[Callable[[], DedupeAction]],
+) -> tuple[list[DedupeAction], list[str]]:
+    """Run worker callables behind one barrier, closing each thread's DB connection."""
+    outcomes: list[DedupeAction] = []
+    errors: list[str] = []
+    lock = threading.Lock()
+    start = threading.Barrier(len(workers))
+
+    def run(worker: Callable[[], DedupeAction]) -> None:
+        try:
+            start.wait(timeout=30)
+            action = worker()
+            with lock:
+                outcomes.append(action)
+        except BaseException as exc:  # pragma: no cover - only on failure
+            with lock:
+                errors.append(repr(exc))
+        finally:
+            close_old_connections()
+            connection.close()
+
+    threads = [threading.Thread(target=run, args=(worker,)) for worker in workers]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    return outcomes, errors
 
 
 # ── same source ─────────────────────────────────────────────────────────────
@@ -88,6 +121,99 @@ def test_repeat_sighting_updates_last_seen_and_resets_missing_runs() -> None:
     assert posting.first_seen_at == original_first_seen
     assert posting.job_id == first.job.pk
     assert Job.objects.get(pk=first.job.pk).title == "Senior DevOps Engineer"
+
+
+@pytest.mark.django_db
+def test_incomplete_run_does_not_reset_expiry_state() -> None:
+    source = make_source()
+    first = record_job(make_processed(external_id="1"), source, now=NOW)
+    Posting.objects.filter(pk=first.posting.pk).update(missing_runs=2, gone_at=NOW)
+    Job.objects.filter(pk=first.job.pk).update(
+        status=Job.Status.EXPIRED,
+        expired_at=NOW,
+    )
+
+    later = NOW + timedelta(hours=1)
+    second = record_job(
+        make_processed(external_id="1"),
+        source,
+        now=later,
+        reset_expiry_state=False,
+    )
+
+    assert second.action == DedupeAction.SAME_SOURCE
+    posting = Posting.objects.get(pk=first.posting.pk)
+    job = Job.objects.get(pk=first.job.pk)
+    assert posting.last_seen_at == later
+    assert posting.missing_runs == 2
+    assert posting.gone_at == NOW
+    assert job.status == Job.Status.EXPIRED
+    assert job.expired_at == NOW
+
+
+@pytest.mark.django_db
+def test_finalize_seen_postings_resets_expiry_and_reopens_expired_job() -> None:
+    source = make_source()
+    first = record_job(make_processed(external_id="1"), source, now=NOW)
+    Posting.objects.filter(pk=first.posting.pk).update(missing_runs=2, gone_at=NOW)
+    Job.objects.filter(pk=first.job.pk).update(
+        status=Job.Status.EXPIRED,
+        expired_at=NOW,
+    )
+    record_job(
+        make_processed(external_id="1"),
+        source,
+        now=NOW + timedelta(hours=1),
+        reset_expiry_state=False,
+    )
+
+    updated = finalize_seen_postings([first.posting.pk])
+
+    assert updated == 1
+    posting = Posting.objects.get(pk=first.posting.pk)
+    job = Job.objects.get(pk=first.job.pk)
+    assert posting.missing_runs == 0
+    assert posting.gone_at is None
+    assert job.status == Job.Status.PENDING_REVIEW
+    assert job.expired_at is None
+
+
+@pytest.mark.django_db
+def test_repeat_sighting_reopens_expired_job_to_pending_review() -> None:
+    source = make_source()
+    first = record_job(make_processed(external_id="1"), source, now=NOW)
+    Job.objects.filter(pk=first.job.pk).update(
+        status=Job.Status.EXPIRED,
+        expired_at=NOW,
+    )
+
+    repeat = record_job(
+        make_processed(external_id="1"),
+        source,
+        now=NOW + timedelta(hours=1),
+    )
+
+    assert repeat.action == DedupeAction.SAME_SOURCE
+    job = Job.objects.get(pk=first.job.pk)
+    assert job.status == Job.Status.PENDING_REVIEW
+    assert job.expired_at is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("status", [Job.Status.REJECTED, Job.Status.ARCHIVED])
+def test_closed_jobs_stay_closed_on_repeat_sighting(status: str) -> None:
+    source = make_source()
+    first = record_job(make_processed(external_id="1"), source, now=NOW)
+    Job.objects.filter(pk=first.job.pk).update(status=status)
+
+    repeat = record_job(
+        make_processed(external_id="1"),
+        source,
+        now=NOW + timedelta(hours=1),
+    )
+
+    assert repeat.action == DedupeAction.SAME_SOURCE
+    assert Job.objects.get(pk=first.job.pk).status == status
 
 
 @pytest.mark.django_db
@@ -191,6 +317,42 @@ def test_cross_source_match_does_not_attach_after_14_days() -> None:
         wwr,
         now=NOW,
     )
+
+    assert first.action == DedupeAction.NEW
+    assert second.action == DedupeAction.NEW
+    assert second.job.pk != first.job.pk
+    assert Job.objects.count() == 2
+    assert Posting.objects.count() == 2
+
+
+@pytest.mark.django_db
+def test_cross_source_match_does_not_attach_to_a_future_dated_job() -> None:
+    remotive = make_source("remotive")
+    wwr = make_source("weworkremotely")
+
+    future = record_job(
+        make_processed(source_slug="remotive", external_id="a1"),
+        remotive,
+        now=NOW + timedelta(seconds=1),
+    )
+    current = record_job(
+        make_processed(source_slug="weworkremotely", external_id="b1"),
+        wwr,
+        now=NOW,
+    )
+
+    assert future.action == DedupeAction.NEW
+    assert current.action == DedupeAction.NEW
+    assert current.job.pk != future.job.pk
+    assert Job.objects.count() == 2
+
+
+@pytest.mark.django_db
+def test_same_source_distinct_external_ids_create_separate_jobs() -> None:
+    source = make_source("remotive")
+
+    first = record_job(make_processed(source_slug="remotive", external_id="a1"), source, now=NOW)
+    second = record_job(make_processed(source_slug="remotive", external_id="b1"), source, now=NOW)
 
     assert first.action == DedupeAction.NEW
     assert second.action == DedupeAction.NEW
@@ -305,6 +467,28 @@ def test_ambiguity_outside_14_day_window_is_a_new_job() -> None:
     assert fresh.action == DedupeAction.NEW
     assert fresh.ambiguous_with == ()
     assert fresh.job.pk != existing.job.pk
+    assert Job.objects.count() == 2
+
+
+@pytest.mark.django_db
+def test_ambiguity_does_not_use_a_future_dated_candidate() -> None:
+    remotive = make_source("remotive")
+    wwr = make_source("weworkremotely")
+
+    future = record_job(
+        make_processed(source_slug="remotive", external_id="a1", location="Kenya"),
+        remotive,
+        now=NOW + timedelta(seconds=1),
+    )
+    current = record_job(
+        make_processed(source_slug="weworkremotely", external_id="b1", location="Germany"),
+        wwr,
+        now=NOW,
+    )
+
+    assert current.action == DedupeAction.NEW
+    assert current.ambiguous_with == ()
+    assert current.job.pk != future.job.pk
     assert Job.objects.count() == 2
 
 
@@ -460,11 +644,45 @@ def test_raw_payload_hash_is_stored_when_payload_is_supplied() -> None:
 
     posting = result.posting
     assert posting.raw_payload == {"b": 2, "a": 1}
-    assert len(posting.payload_hash) == 64
-    assert all(c in "0123456789abcdef" for c in posting.payload_hash)
+    assert posting.payload_hash == hashlib.sha256(b'{"a":1,"b":2}').hexdigest()
 
 
 # ── concurrency ─────────────────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+def test_record_job_retries_mysql_deadlock_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = make_source()
+    processed = make_processed(external_id="1")
+    record_job(processed, source, now=NOW)
+    calls = 0
+    original = dedupe._record_job_once
+
+    def flaky(
+        processed: ProcessedJob,
+        source: Source,
+        now: datetime,
+        raw_payload: dict[str, object] | None,
+        *,
+        reset_expiry_state: bool,
+    ) -> DedupeResult:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise OperationalError(1213, "Deadlock found when trying to get lock")
+        return original(
+            processed,
+            source,
+            now,
+            raw_payload,
+            reset_expiry_state=reset_expiry_state,
+        )
+
+    monkeypatch.setattr(dedupe, "_record_job_once", flaky)
+    result = record_job(processed, source, now=NOW + timedelta(hours=1))
+
+    assert calls == 2
+    assert result.action == DedupeAction.SAME_SOURCE
 
 
 @pytest.mark.django_db(transaction=True)
@@ -474,33 +692,19 @@ def test_concurrent_cross_source_records_create_one_job() -> None:
     processed_a = make_processed(source_slug="remotive", external_id="a1")
     processed_b = make_processed(source_slug="weworkremotely", external_id="b1")
 
-    outcomes: list[DedupeAction] = []
-    errors: list[str] = []
-    lock = threading.Lock()
-    start = threading.Barrier(2)
-
-    def worker(slug: str, processed: ProcessedJob) -> None:
-        try:
+    def worker(slug: str, processed: ProcessedJob) -> Callable[[], DedupeAction]:
+        def run() -> DedupeAction:
             source = Source.objects.get(slug=slug)
-            start.wait(timeout=30)
-            result = record_job(processed, source, now=NOW)
-            with lock:
-                outcomes.append(result.action)
-        except BaseException as exc:  # pragma: no cover - only on failure
-            with lock:
-                errors.append(repr(exc))
-        finally:
-            close_old_connections()
-            connection.close()
+            return record_job(processed, source, now=NOW).action
 
-    threads = [
-        threading.Thread(target=worker, args=("remotive", processed_a)),
-        threading.Thread(target=worker, args=("weworkremotely", processed_b)),
-    ]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
+        return run
+
+    outcomes, errors = run_in_threads(
+        [
+            worker("remotive", processed_a),
+            worker("weworkremotely", processed_b),
+        ]
+    )
 
     assert errors == []
     assert sorted(outcomes) == sorted([DedupeAction.NEW, DedupeAction.EXACT_MATCH])
@@ -513,30 +717,11 @@ def test_concurrent_same_source_records_create_one_posting() -> None:
     make_source("remotive")
     processed = make_processed(source_slug="remotive", external_id="a1")
 
-    outcomes: list[DedupeAction] = []
-    errors: list[str] = []
-    lock = threading.Lock()
-    start = threading.Barrier(2)
+    def worker() -> DedupeAction:
+        source = Source.objects.get(slug="remotive")
+        return record_job(processed, source, now=NOW).action
 
-    def worker() -> None:
-        try:
-            source = Source.objects.get(slug="remotive")
-            start.wait(timeout=30)
-            result = record_job(processed, source, now=NOW)
-            with lock:
-                outcomes.append(result.action)
-        except BaseException as exc:  # pragma: no cover - only on failure
-            with lock:
-                errors.append(repr(exc))
-        finally:
-            close_old_connections()
-            connection.close()
-
-    threads = [threading.Thread(target=worker) for _ in range(2)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
+    outcomes, errors = run_in_threads([worker, worker])
 
     assert errors == []
     assert sorted(outcomes) == sorted([DedupeAction.NEW, DedupeAction.SAME_SOURCE])

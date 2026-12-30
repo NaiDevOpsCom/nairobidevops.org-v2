@@ -3,11 +3,14 @@
 Rules (Project Brief v2.1, PRD v4.1 section 7, System Design v2.1 section 5):
 
 1. Same source: ``(source, external_id)`` is unique. A repeat sighting updates
-   ``last_seen_at``, resets ``missing_runs`` and clears ``gone_at``; it never
-   creates another job or posting.
-2. Cross-source: a matching ``dedup_key`` within 14 days attaches the new
-   posting to the existing job. The first-inserted job keeps its page and
-   fields.
+   ``last_seen_at`` and, when ``reset_expiry_state`` is true (a clean complete
+   non-anomalous run), resets ``missing_runs``, clears ``gone_at`` and returns an
+   expired canonical job to ``pending_review``. It never creates another job or
+   posting.
+2. Cross-source: a matching ``dedup_key`` within the inclusive 14-day window
+   ending at ``now`` attaches the new posting to an open existing job that has
+   no posting from the incoming source yet. The first-inserted job keeps its
+   page and fields.
 3. Ambiguous: the same normalized title and company with a different
    ``country-or-remote`` component creates a separate job in
    ``pending_review``. It is never auto-merged into the existing job.
@@ -22,11 +25,12 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
 
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, OperationalError, transaction
 from django.utils import timezone
 
 from apps.catalog.models import Company, Job, Posting, Source
@@ -57,7 +61,11 @@ class DedupeResult:
     """What :func:`record_job` did with one processed record.
 
     ``created_job`` / ``created_posting`` let the L08C store layer update
-    ``SyncRun`` counters and decide whether the cache version must be bumped.
+    ``SyncRun`` counters. Saving a ``Job`` (new or reopened) bumps the cache
+    through its post-save signal; an ``EXACT_MATCH`` creates only a posting, so
+    L08C bumps the cache for ``created_posting``. A ``SAME_SOURCE`` repeat only
+    changes non-public sighting fields and needs no cache bump unless its job
+    was reopened (which already saved the job).
     """
 
     action: DedupeAction
@@ -74,22 +82,96 @@ def record_job(
     *,
     now: datetime | None = None,
     raw_payload: dict[str, object] | None = None,
+    reset_expiry_state: bool = True,
 ) -> DedupeResult:
     """Deduplicate and store one processed record.
+
+    ``reset_expiry_state`` controls whether a same-source repeat clears
+    ``missing_runs`` / ``gone_at`` and reopens an expired canonical job. Direct
+    calls default to true; L08C must pass false while a run's completeness or
+    anomaly status is still unknown, then call :func:`finalize_seen_postings`
+    only after a clean complete non-anomalous run.
 
     Runs in one transaction. A concurrent worker that inserts the same
     ``(source, external_id)`` posting first causes an ``IntegrityError``; the
     whole transaction rolls back and the call is retried once, which then
-    takes the same-source path. Other unexpected errors propagate so the
-    caller (L08C) can isolate the record without failing the batch.
+    takes the same-source path. MySQL deadlocks during concurrent company
+    creation are retried once as well. Other unexpected errors propagate so
+    the caller (L08C) can isolate the record without failing the batch.
     """
     moment = now or timezone.now()
     try:
-        return _record_job_once(processed, source, moment, raw_payload)
+        return _record_job_once(
+            processed,
+            source,
+            moment,
+            raw_payload,
+            reset_expiry_state=reset_expiry_state,
+        )
     except IntegrityError:
         # Most likely a concurrent insert of the same (source, external_id)
         # posting, or a company row created between lookup and insert.
-        return _record_job_once(processed, source, moment, raw_payload)
+        return _record_job_once(
+            processed,
+            source,
+            moment,
+            raw_payload,
+            reset_expiry_state=reset_expiry_state,
+        )
+    except OperationalError as exc:
+        if not _is_mysql_deadlock(exc):
+            raise
+        return _record_job_once(
+            processed,
+            source,
+            moment,
+            raw_payload,
+            reset_expiry_state=reset_expiry_state,
+        )
+
+
+def _is_mysql_deadlock(exc: OperationalError) -> bool:
+    """Return true for MySQL error 1213 (deadlock), which rolls back the transaction."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if current.args and current.args[0] == 1213:
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+def finalize_seen_postings(posting_ids: Iterable[int]) -> int:
+    """Reset expiry state for postings seen during a clean complete run.
+
+    L08C calls this once a run is known complete and non-anomalous after
+    recording its records with ``reset_expiry_state=False``. It clears
+    ``missing_runs`` / ``gone_at`` on those postings and moves any canonical
+    ``expired`` job back to ``pending_review`` with ``expired_at`` cleared.
+    ``rejected`` and ``archived`` jobs stay closed. Returns the number of
+    postings matched.
+    """
+    ids = list(dict.fromkeys(posting_ids))
+    if not ids:
+        return 0
+    with transaction.atomic():
+        postings = list(Posting.objects.select_for_update().filter(pk__in=ids).order_by("pk"))
+        job_ids = {posting.job_id for posting in postings}
+        jobs = (
+            {
+                job.pk: job
+                for job in Job.objects.select_for_update().filter(pk__in=job_ids).order_by("pk")
+            }
+            if job_ids
+            else {}
+        )
+        for posting in postings:
+            posting.missing_runs = 0
+            posting.gone_at = None
+            posting.save(update_fields=["missing_runs", "gone_at"])
+            _reopen_expired_job(jobs[posting.job_id])
+    return len(postings)
 
 
 def _record_job_once(
@@ -97,6 +179,8 @@ def _record_job_once(
     source: Source,
     now: datetime,
     raw_payload: dict[str, object] | None,
+    *,
+    reset_expiry_state: bool,
 ) -> DedupeResult:
     with transaction.atomic():
         existing = (
@@ -107,12 +191,19 @@ def _record_job_once(
         )
         if existing is not None:
             existing.last_seen_at = now
-            existing.missing_runs = 0
-            existing.gone_at = None
-            existing.save(update_fields=["last_seen_at", "missing_runs", "gone_at"])
+            fields = ["last_seen_at"]
+            job = existing.job
+            if reset_expiry_state:
+                existing.missing_runs = 0
+                existing.gone_at = None
+                fields.extend(["missing_runs", "gone_at"])
+                job = Job.objects.select_for_update().get(pk=existing.job_id)
+            existing.save(update_fields=fields)
+            if reset_expiry_state:
+                _reopen_expired_job(job)
             return DedupeResult(
                 action=DedupeAction.SAME_SOURCE,
-                job=existing.job,
+                job=job,
                 posting=existing,
                 created_job=False,
                 created_posting=False,
@@ -122,11 +213,14 @@ def _record_job_once(
         cutoff = now - MATCH_WINDOW
 
         exact = (
-            Job.objects.filter(
+            Job.objects.select_for_update()
+            .filter(
                 dedup_key=processed.dedup_key,
                 created_at__gte=cutoff,
+                created_at__lte=now,
                 status__in=MATCHABLE_STATUSES,
             )
+            .exclude(postings__source=source)
             .order_by("created_at", "pk")
             .first()
         )
@@ -140,7 +234,9 @@ def _record_job_once(
                 created_posting=True,
             )
 
-        ambiguous_with = _ambiguous_candidate_ids(company, processed, cutoff)
+        ambiguous_with = _ambiguous_candidate_ids(
+            company, processed, source, cutoff=cutoff, now=now
+        )
         if ambiguous_with:
             job = _create_job(company, processed, Job.Status.PENDING_REVIEW, now)
             posting = _create_posting(job, source, processed, now, raw_payload)
@@ -170,6 +266,14 @@ def _record_job_once(
         )
 
 
+def _reopen_expired_job(job: Job) -> None:
+    if job.status != Job.Status.EXPIRED:
+        return
+    job.status = Job.Status.PENDING_REVIEW
+    job.expired_at = None
+    job.save(update_fields=["status", "expired_at", "updated_at"])
+
+
 def _get_or_create_company(name: str) -> Company:
     """Return the locked Company row for ``name``, creating it if absent."""
     normalized = normalize_dedup_component(name)
@@ -188,26 +292,38 @@ def _get_or_create_company(name: str) -> Company:
 
 
 def _ambiguous_candidate_ids(
-    company: Company, processed: ProcessedJob, cutoff: datetime
+    company: Company,
+    processed: ProcessedJob,
+    source: Source,
+    *,
+    cutoff: datetime,
+    now: datetime,
 ) -> tuple[int, ...]:
-    """Jobs with the same normalized title and company but a different key.
+    """Lock jobs with the same normalized title and company but a different key.
 
     A different ``dedup_key`` for the same title and company means the
-    ``country-or-remote`` component differs: exactly the ambiguous case.
+    ``country-or-remote`` component differs: exactly the ambiguous case. Jobs
+    already carrying a posting from the incoming source are excluded, so two
+    distinct external IDs from one source never collapse onto one canonical
+    job.
     """
     normalized_title = normalize_dedup_component(processed.title)
-    rows = (
-        Job.objects.filter(
+    candidates = (
+        Job.objects.select_for_update()
+        .filter(
             company=company,
             created_at__gte=cutoff,
+            created_at__lte=now,
             status__in=MATCHABLE_STATUSES,
         )
         .exclude(dedup_key=processed.dedup_key)
+        .exclude(postings__source=source)
         .order_by("created_at", "pk")
-        .values_list("pk", "title")
     )
     return tuple(
-        int(pk) for pk, title in rows if normalize_dedup_component(title) == normalized_title
+        int(job.pk)
+        for job in candidates
+        if normalize_dedup_component(job.title) == normalized_title
     )
 
 
