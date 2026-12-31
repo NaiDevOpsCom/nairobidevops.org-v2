@@ -76,7 +76,7 @@ def _valid_transition(from_status: str, to_status: str) -> bool:
     """Return True if ``from_status -> to_status`` is a legal machine transition."""
     allowed: dict[str, frozenset[str]] = {
         Job.Status.PENDING_REVIEW.value: frozenset(
-            {Job.Status.ACTIVE.value, Job.Status.REJECTED.value, Job.Status.EXPIRED.value}
+            {Job.Status.ACTIVE.value, Job.Status.REJECTED.value}
         ),
         Job.Status.ACTIVE.value: frozenset({Job.Status.EXPIRED.value}),
         Job.Status.EXPIRED.value: frozenset(
@@ -210,6 +210,10 @@ def archive_job(
 
     with transaction.atomic():
         job = Job.objects.select_for_update().get(pk=job.pk)
+        # Revalidate: a concurrent re-sighting may have moved the row out of
+        # ``expired`` since we loaded it. Archive only if still expired.
+        if job.status != Job.Status.EXPIRED:
+            return None
         if job.status == Job.Status.ARCHIVED:
             return None
         from_status = job.status

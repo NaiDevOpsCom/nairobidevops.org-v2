@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from django.db import transaction
+from django.db import connection, transaction
 
 from apps.catalog.lifecycle import _valid_transition, archive_job, expire_job, reopen_job
 from apps.catalog.models import Job, Source
@@ -21,15 +21,20 @@ NOW = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
 LATER = NOW + timedelta(days=1)
 
 
-def make_job(status: str = Job.Status.ACTIVE, **extra) -> Job:
+_counter = 0
+
+
+def make_job(status: str = Job.Status.ACTIVE, **extra: object) -> Job:
     from apps.catalog.models import Company
 
+    global _counter
+    _counter += 1
     company, _ = Company.objects.get_or_create(name="Acme", normalized_name="acme")
     return Job.objects.create(
         company=company,
         company_name="Acme",
-        title="Senior DevOps Engineer",
-        dedup_key="k" * 64,
+        title=f"Senior DevOps Engineer {_counter}",
+        dedup_key=f"k{_counter:063d}",
         posted_at=NOW,
         status=status,
         **extra,
@@ -143,7 +148,7 @@ def test_archive_job_rejects_non_expired_states() -> None:
     [
         (Job.Status.PENDING_REVIEW, Job.Status.ACTIVE, True),
         (Job.Status.PENDING_REVIEW, Job.Status.REJECTED, True),
-        (Job.Status.PENDING_REVIEW, Job.Status.EXPIRED, True),
+        (Job.Status.PENDING_REVIEW, Job.Status.EXPIRED, False),
         (Job.Status.ACTIVE, Job.Status.EXPIRED, True),
         (Job.Status.EXPIRED, Job.Status.PENDING_REVIEW, True),
         (Job.Status.EXPIRED, Job.Status.ARCHIVED, True),
@@ -176,18 +181,37 @@ def test_expired_job_never_goes_straight_to_active() -> None:
 # ── concurrency / transaction ───────────────────────────────────────────
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_expire_job_is_safe_under_concurrent_re_expire() -> None:
-    """Two concurrent expiry attempts expire exactly once (no error, no duplicate)."""
+    """Two concurrent expiry attempts expire exactly once (no error, no duplicate).
+
+    Worker threads synchronize on a barrier so both transactions start at the
+    same time, exercising the row lock in ``expire_job``. Exactly one should
+    perform the transition; the other is a no-op.
+    """
+    import threading
+
     job = make_job(status=Job.Status.ACTIVE)
+    # Commit so worker threads (separate connections) can see the job.
+    connection.commit()
+    barrier = threading.Barrier(2)
+    outcomes: list[object] = []
+    lock = threading.Lock()
 
-    def _expire() -> object:
+    def _expire() -> None:
+        barrier.wait(timeout=10)
         with transaction.atomic():
-            return expire_job(job, reason="absence", now=NOW)
+            result = expire_job(job, reason="absence", now=NOW)
+        with lock:
+            outcomes.append(result)
 
-    results = [_expire(), _expire()]
-    # Exactly one should have performed the transition; the other is a no-op.
-    performed = [r for r in results if r is not None]
-    assert len(performed) == 1
+    threads = [threading.Thread(target=_expire) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    performed = [r for r in outcomes if r is not None]
+    assert len(performed) == 1, f"expected exactly one expiry, got {len(performed)}"
     job.refresh_from_db()
     assert job.status == Job.Status.EXPIRED

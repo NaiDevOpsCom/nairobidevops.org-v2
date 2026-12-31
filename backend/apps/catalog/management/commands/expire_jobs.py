@@ -23,7 +23,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from django.core.management.base import CommandParser
+from django.core.management.base import CommandError, CommandParser
 from django.db import transaction
 from django.utils import timezone
 
@@ -79,13 +79,14 @@ class Command(MonitoredCommand):  # NOSONAR
 
         # Active jobs, oldest first. Idempotent: expire_job no-ops when a job
         # is already expired, so an interrupted run can be re-run safely.
+        # Prefetch postings and sources once to avoid N+1 queries in the sweep.
         active_jobs = (
             Job.objects.filter(status=Job.Status.ACTIVE)
             .order_by("posted_at")
-            .select_related("company")
+            .prefetch_related("postings__source")
         )
 
-        for job in active_jobs.iterator():
+        for job in active_jobs.iterator(chunk_size=200):
             try:
                 with transaction.atomic():
                     # Re-lock the row inside the transaction so concurrent
@@ -106,16 +107,21 @@ class Command(MonitoredCommand):  # NOSONAR
                             expired_close_date += 1
                         continue
 
-                    # --- age (rolling-window sources only) --------------
-                    if self._is_rolling_window_job(locked):
-                        max_age_days = ROLLING_WINDOW_MAX_AGE_DAYS
-                        # Employer listings: close date, else 60 days. The
-                        # employer source (kind=employer) lands with L16, so
-                        # this branch is dormant until then.
-                        if self._has_employer_posting(locked) and locked.closes_at is None:
-                            max_age_days = EMPLOYER_MAX_AGE_DAYS
+                    # --- age --------------------------------------------
+                    # Employer listings: close date (handled above), else 60
+                    # days from posted_at. Rolling-window sources: 45 days.
+                    # Complete-snapshot sources are not expired by age here
+                    # (absence handles them in sync_source).
+                    if self._has_employer_posting(locked):
                         age_days = (now - locked.posted_at).total_seconds() / 86400
-                        if age_days > max_age_days:
+                        if age_days > EMPLOYER_MAX_AGE_DAYS:
+                            result = expire_job(locked, reason="age", now=now)
+                            if result is not None:
+                                expired_age += 1
+                            continue
+                    elif self._is_rolling_window_job(locked):
+                        age_days = (now - locked.posted_at).total_seconds() / 86400
+                        if age_days > ROLLING_WINDOW_MAX_AGE_DAYS:
                             result = expire_job(locked, reason="age", now=now)
                             if result is not None:
                                 expired_age += 1
@@ -123,6 +129,12 @@ class Command(MonitoredCommand):  # NOSONAR
             except Exception:  # pragma: no cover - defensive boundary
                 logger.exception("expire_jobs: failed to evaluate job %d", job.pk)
                 errors += 1
+
+        # Any per-job failure means the command did not complete cleanly:
+        # report failure so the heartbeat/fail path fires and the run is
+        # retried rather than silently marked successful.
+        if errors:
+            raise CommandError(f"expire_jobs: {errors} job(s) failed to evaluate")
 
         logger.info(
             "expire_jobs: closed=%d aged=%d errors=%d at=%s",
@@ -140,14 +152,18 @@ class Command(MonitoredCommand):  # NOSONAR
     # --- source-kind helpers ---------------------------------------------
 
     def _is_rolling_window_job(self, job: Job) -> bool:
-        """Return True when every posting of the job is from a rolling-window
-        source (complete_snapshot=False). Complete-snapshot sources are handled
-        by absence in sync_source, not by age here."""
-        postings = list(job.postings.select_related("source"))
+        """Return True when every live posting of the job is from a
+        rolling-window source (complete_snapshot=False). Complete-snapshot
+        sources are handled by absence in sync_source, not by age here.
+        Gone postings are ignored: they no longer represent live listings."""
+        postings = [p for p in job.postings.all() if p.gone_at is None]
         if not postings:
             return False
-        return all(posting.source.complete_snapshot is False for posting in postings)
+        return all(p.source.complete_snapshot is False for p in postings)
 
     def _has_employer_posting(self, job: Job) -> bool:
-        """Return True when the job has at least one employer-source posting."""
-        return job.postings.filter(source__kind=Source.Kind.EMPLOYER).exists()
+        """Return True when the job has at least one live employer-source
+        posting. Gone postings are ignored."""
+        return any(
+            p.gone_at is None and p.source.kind == Source.Kind.EMPLOYER for p in job.postings.all()
+        )

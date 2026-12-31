@@ -15,13 +15,15 @@ Database tests need MySQL 8.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 
 from apps.catalog.models import Job, Posting, Source
-from apps.sources.collector import CollectionResult, HttpResponse, NormalizedJob
+from apps.sources.collector import CollectionResult, HttpResponse
 from apps.sources.management.commands.sync_source import Command
+from apps.sources.models import NormalizedJob
 
 NOW = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
 LATER = NOW + timedelta(hours=3)
@@ -46,9 +48,9 @@ def make_source(
 class FakeHttpClient:
     """Injectable fake: returns queued responses or raises queued errors."""
 
-    def __init__(self, queue: list) -> None:
+    def __init__(self, queue: list[HttpResponse | Exception]) -> None:
         self._queue = list(queue)
-        self.calls: list = []
+        self.calls: list[dict[str, Any]] = []
 
     def fetch(self, url: str, *, timeout: float, max_bytes: int) -> HttpResponse:
         self.calls.append({"url": url, "timeout": timeout, "max_bytes": max_bytes})
@@ -58,7 +60,7 @@ class FakeHttpClient:
         return item
 
 
-def run_command(slug: str = "remotive", **options) -> dict:
+def run_command(slug: str = "remotive", **options: Any) -> dict[str, Any]:
     cmd = Command()
     result = cmd.run(slug=slug, **options)
     return result if result is not None else {}
@@ -280,7 +282,7 @@ def test_job_stays_active_when_one_posting_still_present() -> None:
 def test_rolling_window_source_does_not_increment_missing_runs() -> None:
     _source = make_source(complete_snapshot=False)  # RSS-style rolling window
     jobs_run1 = [_normalized_job("1", "Job One", "Co A")]
-    jobs_run2 = []  # omit the job
+    jobs_run2: list[NormalizedJob] = []  # omit the job
 
     for jobs in (jobs_run1, jobs_run2, jobs_run2):
         with patch(
@@ -300,6 +302,8 @@ def test_rolling_window_source_does_not_increment_missing_runs() -> None:
 
 @pytest.mark.django_db
 def test_non_complete_run_never_changes_missing_runs() -> None:
+    """An incomplete run (processing error -> complete=False) never changes
+    missing_runs or gone_at, even when postings are omitted."""
     _source = make_source(complete_snapshot=True)
     jobs_run1 = [_normalized_job("1", "Job One", "Co A")]
     with patch(
@@ -308,24 +312,30 @@ def test_non_complete_run_never_changes_missing_runs() -> None:
     ):
         run_command("remotive")
 
-    # Force the run to be incomplete by simulating a failed collection.
-    # Easier: directly assert an anomalous run leaves missing_runs unchanged.
-    Posting.objects.filter(external_id="1").update(missing_runs=3, gone_at=NOW)
+    # Seed state: one prior omission, not yet at the gone threshold.
+    posting = Posting.objects.get(external_id="1")
+    posting.missing_runs = 1
+    posting.gone_at = None
+    posting.save(update_fields=["missing_runs", "gone_at"])
+
+    # Run 2 omits the posting but a processing error makes the run incomplete
+    # (complete=False). Absence rules must not run.
     with (
         patch(
             "apps.sources.management.commands.sync_source.RemotiveCollector.collect",
-            side_effect=RuntimeError("boom"),
+            return_value=_make_result([]),  # omit the posting
         ),
-        pytest.raises(RuntimeError),
+        patch(
+            "apps.ingest.pipeline.process",
+            side_effect=RuntimeError("processing error"),
+        ),
     ):
         run_command("remotive")
 
-    posting = Posting.objects.get(external_id="1")
     posting.refresh_from_db()
-    # The run failed before finalize; missing_runs should be untouched by our
-    # absence code (it never ran because complete=False).
-    assert posting.missing_runs == 3
-    assert posting.gone_at == NOW
+    # The run was incomplete, so missing_runs/gone_at are unchanged.
+    assert posting.missing_runs == 1
+    assert posting.gone_at is None
 
 
 # ── source isolation ────────────────────────────────────────────────────
@@ -366,11 +376,21 @@ def test_one_source_failing_leaves_another_source_jobs_untouched() -> None:
         ):
             run_command("remotive")
 
+    # Source A's collection fails on a subsequent run -> source B untouched.
+    with (
+        patch(
+            "apps.sources.management.commands.sync_source.RemotiveCollector.collect",
+            side_effect=RuntimeError("source A down"),
+        ),
+        pytest.raises(RuntimeError),
+    ):
+        run_command("remotive")
+
     posting_a2 = Posting.objects.get(source=source_a, external_id="2")
     posting_b = Posting.objects.get(source=source_b, external_id="10")
     posting_a2.refresh_from_db()
     posting_b.refresh_from_db()
     assert posting_a2.missing_runs == 2
     assert posting_a2.gone_at is not None
-    assert posting_b.missing_runs == 0  # untouched by source A's absence
+    assert posting_b.missing_runs == 0  # untouched by source A's absence/failure
     assert posting_b.gone_at is None

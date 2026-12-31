@@ -240,17 +240,16 @@ class Command(MonitoredCommand):  # NOSONAR
         # mid-run by this same run.
         active_postings = Posting.objects.filter(source=source, gone_at__isnull=True).count()
 
-        # Dry-run estimate of active postings this run would mark gone. L09
-        # owns the real expiry logic; this is a forward-compatible estimate
-        # preserved on the held run so the mass-expiry breaker can evaluate it.
-        would_expire = self._compute_would_expire(source)
-        run.would_expire = would_expire
-
         fetched = result.fetched
         accepted, processing_rejected, unexpected_errors, anything_changed, seen_posting_ids = (
             self._process_records(result.jobs, slug, now, source)
         )
         rejected = result.rejected + processing_rejected
+
+        # Dry-run estimate AFTER processing: exclude re-sighted postings so
+        # valid sightings don't retain stale missing_runs/gone_at state.
+        would_expire = self._compute_would_expire(source, exclude_ids=set(seen_posting_ids))
+        run.would_expire = would_expire
 
         # --- anomaly detection (breaker) before finalization -------------
         anomaly = self._detect_anomaly(
@@ -288,27 +287,50 @@ class Command(MonitoredCommand):  # NOSONAR
 
         # --- absence-based expiry (end of each sync run, issue #540 L09) ---
         # Only complete, non-anomalous runs may change missing_runs / gone_at.
-        # Rolling-window sources (complete_snapshot=False) never expire by absence.
-        if complete and source.complete_snapshot:
-            self._apply_absence_rules(source, set(seen_posting_ids), now)
-
-        self._write_run_outcome(
-            run, source, fetched, accepted, rejected, anomaly, complete, anything_changed
-        )
+        # Rolling-window sources (complete_snapshot=False) never expire by
+        # absence. Rejected records with unknown identity are skipped so they
+        # can't be mistaken for unseen postings and marked gone.
+        if complete and source.complete_snapshot and processing_rejected == 0:
+            with transaction.atomic():
+                self._apply_absence_rules(source, set(seen_posting_ids), now)
+                self._write_run_outcome(
+                    run,
+                    source,
+                    fetched,
+                    accepted,
+                    rejected,
+                    anomaly,
+                    complete,
+                    anything_changed,
+                )
+        else:
+            self._write_run_outcome(
+                run,
+                source,
+                fetched,
+                accepted,
+                rejected,
+                anomaly,
+                complete,
+                anything_changed,
+            )
 
         outcome = "success" if complete else "partial"
         return self._details(run, outcome)
 
-    def _compute_would_expire(self, source: Source) -> int:
+    def _compute_would_expire(self, source: Source, exclude_ids: set[int] | None = None) -> int:
         """Dry-run estimate of active postings this run would mark gone.
 
         Counts active postings already at risk of absence-based expiry
         (``missing_runs >= 1``) that this run would not rescue by re-sighting.
+        ``exclude_ids`` removes postings re-sighted in the current run so the
+        mass-expiry breaker doesn't count valid sightings as at risk.
         L09 owns the real expiry logic; this is a forward-compatible estimate.
         """
-        return int(
-            Posting.objects.filter(source=source, gone_at__isnull=True, missing_runs__gte=1).count()
-        )
+        queryset = Posting.objects.filter(source=source, gone_at__isnull=True, missing_runs__gte=1)
+        if exclude_ids:
+            queryset = queryset.exclude(pk__in=exclude_ids)
+        return int(queryset.count())
 
     def _apply_absence_rules(
         self,
@@ -328,6 +350,10 @@ class Command(MonitoredCommand):  # NOSONAR
         Runs only on clean complete non-anomalous runs (guaranteed by the
         caller), so failed / partial / skipped / anomalous runs never expire
         anything (issue #540 task 5; PRD FR-I2).
+
+        Each affected job is locked with ``select_for_update()`` before its
+        postings are checked, so a concurrent sync for another source cannot
+        attach a live posting between the check and the expiry transition.
         """
         if not source.complete_snapshot:
             # Rolling-window source (e.g. RSS): never expire by absence.
@@ -342,16 +368,27 @@ class Command(MonitoredCommand):  # NOSONAR
         if not unseen:
             return
 
-        affected_job_ids = {posting.job_id for posting in unseen}
+        # Mark unseen postings as absent.
         for posting in unseen:
             posting.missing_runs = (posting.missing_runs or 0) + 1
             if posting.missing_runs >= 2:
                 posting.gone_at = now
             posting.save(update_fields=["missing_runs", "gone_at"])
 
-        # Expire any active job whose postings are all gone.
-        for job_id in affected_job_ids:
-            job = Job.objects.filter(pk=job_id, status=Job.Status.ACTIVE).first()
+        # Expire any active job whose postings are all gone. Check ALL jobs
+        # that have postings from this source (gone or not), not just those
+        # with unseen postings, so a pending-review job that is later approved
+        # and found fully gone is also expired.
+        job_ids_with_postings = (
+            Posting.objects.filter(source=source).values_list("job_id", flat=True).distinct()
+        )
+        for job_id in job_ids_with_postings:
+            # Lock the job before inspecting its postings so a concurrent sync
+            # for another source cannot attach a live posting between the
+            # still_present check and the expire_job transition.
+            job = (
+                Job.objects.select_for_update().filter(pk=job_id, status=Job.Status.ACTIVE).first()
+            )
             if job is None:
                 continue
             still_present = job.postings.filter(gone_at__isnull=True).exists()

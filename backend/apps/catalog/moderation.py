@@ -51,6 +51,12 @@ def _decide(job_id: int, status: str, decision: str, by: str) -> Job:
             )
         job.status = status
         job.save(update_fields=["status", "updated_at"])
+        # If approving a job whose postings are all gone, expire it immediately
+        # so an approved job with no live listings never appears publicly.
+        if status == Job.Status.ACTIVE and not job.postings.filter(gone_at__isnull=True).exists():
+            from apps.catalog.lifecycle import expire_job
+
+            expire_job(job, reason="absence", now=timezone.now())
         job_decided.send(sender=Job, job=job, decision=decision, by=by)
     return job
 
