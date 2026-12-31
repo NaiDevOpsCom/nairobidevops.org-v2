@@ -45,6 +45,18 @@ class AffiliateSettings(BaseModel):
     url: HttpUrl
 
 
+# Default anomaly-circuit-breaker thresholds (issue #539, L08D).
+# Single shared source of truth: SourceConfig uses these as field defaults and
+# sync_source imports them for fallbacks, so there is one authoritative
+# definition of the advertised defaults.
+DEFAULT_ANOMALY_COUNT_DROP_THRESHOLD = 0.60
+DEFAULT_ANOMALY_REJECT_RATIO_THRESHOLD = 0.20
+DEFAULT_ANOMALY_MASS_EXPIRY_THRESHOLD = 0.30
+DEFAULT_ANOMALY_COUNT_BASELINE_RUNS = 5
+DEFAULT_ANOMALY_COUNT_MIN_MEDIAN_JOBS = 10
+DEFAULT_ANOMALY_SMALL_SOURCE_MAX_POSTINGS = 10
+
+
 class SourceConfig(BaseModel):
     """One source's configuration, as stored in ``backend/sources/<slug>.yml``."""
 
@@ -65,14 +77,15 @@ class SourceConfig(BaseModel):
     robots_result: str | None = None
 
     # --- anomaly circuit breaker (issue #539, L08D) -----------------------
-    # Per-source tunable thresholds. Values fall back to these defaults when a
-    # source row predates its YAML config or a field is omitted.
-    anomaly_count_drop_threshold: float = 0.60
-    anomaly_reject_ratio_threshold: float = 0.20
-    anomaly_mass_expiry_threshold: float = 0.30
-    anomaly_count_baseline_runs: int = 5
-    anomaly_count_min_median_jobs: int = 10
-    anomaly_small_source_max_postings: int = 10
+    # Per-source tunable thresholds. Values fall back to the module-level
+    # DEFAULT_ANOMALY_* constants above when a source row predates its YAML
+    # config or a field is omitted.
+    anomaly_count_drop_threshold: float = DEFAULT_ANOMALY_COUNT_DROP_THRESHOLD
+    anomaly_reject_ratio_threshold: float = DEFAULT_ANOMALY_REJECT_RATIO_THRESHOLD
+    anomaly_mass_expiry_threshold: float = DEFAULT_ANOMALY_MASS_EXPIRY_THRESHOLD
+    anomaly_count_baseline_runs: int = DEFAULT_ANOMALY_COUNT_BASELINE_RUNS
+    anomaly_count_min_median_jobs: int = DEFAULT_ANOMALY_COUNT_MIN_MEDIAN_JOBS
+    anomaly_small_source_max_postings: int = DEFAULT_ANOMALY_SMALL_SOURCE_MAX_POSTINGS
 
     @field_validator("slug")
     @classmethod

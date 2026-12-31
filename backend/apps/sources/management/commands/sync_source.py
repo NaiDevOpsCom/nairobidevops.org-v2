@@ -27,6 +27,7 @@ from typing import Any
 
 import yaml
 from django.core.management.base import CommandError, CommandParser
+from django.db import transaction
 from django.utils import timezone
 
 from apps.catalog.models import Posting, Source, SyncRun
@@ -41,7 +42,9 @@ from apps.sources.budget import (
     record_skip,
 )
 from apps.sources.collector import CollectionResult, HttpxClient, RemotiveCollector
-from apps.sources.schemas import SourceConfig
+from apps.sources.schemas import (
+    SourceConfig,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -50,16 +53,6 @@ DEFAULT_SOURCES_DIR_NAME = "sources"
 # Max length stored on SyncRun.error so a hostile feed cannot bloat the row or
 # leak oversized content into logs/admin.
 _MAX_ERROR_TEXT = 2000
-
-# Default anomaly-circuit-breaker thresholds (issue #539, L08D). These are the
-# values used when a source's YAML config omits a field; per-source overrides
-# are read from ``backend/sources/<slug>.yml`` via :class:`SourceConfig`.
-DEFAULT_COUNT_DROP_THRESHOLD = 0.60
-DEFAULT_REJECT_RATIO_THRESHOLD = 0.20
-DEFAULT_MASS_EXPIRY_THRESHOLD = 0.30
-DEFAULT_BASELINE_RUNS = 5
-DEFAULT_MIN_MEDIAN_JOBS = 10
-DEFAULT_SMALL_SOURCE_MAX_POSTINGS = 10
 
 
 class Command(MonitoredCommand):  # NOSONAR
@@ -241,6 +234,17 @@ class Command(MonitoredCommand):  # NOSONAR
         config: SourceConfig,
     ) -> dict[str, Any]:
         """Process each fetched record, detect anomaly, finalize, write outcome."""
+        # Capture active-posting state BEFORE processing so the small-source
+        # exemption reflects the source's true size, not postings created
+        # mid-run by this same run.
+        active_postings = Posting.objects.filter(source=source, gone_at__isnull=True).count()
+
+        # Dry-run estimate of active postings this run would mark gone. L09
+        # owns the real expiry logic; this is a forward-compatible estimate
+        # preserved on the held run so the mass-expiry breaker can evaluate it.
+        would_expire = self._compute_would_expire(source)
+        run.would_expire = would_expire
+
         fetched = result.fetched
         accepted, processing_rejected, unexpected_errors, anything_changed, seen_posting_ids = (
             self._process_records(result.jobs, slug, now, source)
@@ -249,19 +253,28 @@ class Command(MonitoredCommand):  # NOSONAR
 
         # --- anomaly detection (breaker) before finalization -------------
         anomaly = self._detect_anomaly(
-            source, run, fetched, rejected, unexpected_errors, accepted, config
+            source,
+            run,
+            fetched,
+            rejected,
+            unexpected_errors,
+            accepted,
+            config,
+            active_postings=active_postings,
         )
         if anomaly is not None:
             # A tripped breaker is an operational warning: the run is held,
             # nothing expires, and the source shows as degraded.
             logger.warning(
-                "source anomaly: source=%s run_id=%s anomaly=%s fetched=%d accepted=%d rejected=%d",
+                "source anomaly: source=%s run_id=%s anomaly=%s fetched=%d "
+                "accepted=%d rejected=%d would_expire=%d",
                 source.slug,
                 run.run_id,
                 anomaly,
                 fetched,
                 accepted,
                 rejected,
+                would_expire,
             )
 
         # complete is true only if every sub-request succeeded AND no anomaly
@@ -278,6 +291,17 @@ class Command(MonitoredCommand):  # NOSONAR
 
         outcome = "success" if complete else "partial"
         return self._details(run, outcome)
+
+    def _compute_would_expire(self, source: Source) -> int:
+        """Dry-run estimate of active postings this run would mark gone.
+
+        Counts active postings already at risk of absence-based expiry
+        (``missing_runs >= 1``) that this run would not rescue by re-sighting.
+        L09 owns the real expiry logic; this is a forward-compatible estimate.
+        """
+        return int(
+            Posting.objects.filter(source=source, gone_at__isnull=True, missing_runs__gte=1).count()
+        )
 
     def _process_records(
         self,
@@ -339,7 +363,8 @@ class Command(MonitoredCommand):  # NOSONAR
         run.fetched = fetched
         run.accepted = accepted
         run.rejected = rejected
-        run.would_expire = 0  # L09 owns expiry
+        # would_expire was computed by _compute_would_expire before detection
+        # and preserved on the held (anomalous) run; do not reset it here.
         run.anomaly = anomaly or ""
         run.complete = complete
         run.finished_at = timezone.now()
@@ -389,6 +414,8 @@ class Command(MonitoredCommand):  # NOSONAR
         unexpected_errors: int,
         accepted: int,
         config: SourceConfig,
+        *,
+        active_postings: int,
     ) -> str | None:
         """Return an anomaly code when a breaker rule trips, else None.
 
@@ -399,8 +426,9 @@ class Command(MonitoredCommand):  # NOSONAR
             Small sources (fewer than small_source_max_postings active postings)
             are exempt from the count check.
           * mass_expiry: the run would mark more than threshold of active
-            postings gone → MASS_EXPIRY. ``run.would_expire`` is populated by
-            L09 expiry logic; until then it is 0 so this rule is forward
+            postings gone → MASS_EXPIRY. ``run.would_expire`` is computed by
+            ``_compute_would_expire`` before this call (L09 owns the real
+            expiry logic); until then it is 0 so this rule is forward
             compatible and does not trip on its own.
         """
         # Reject-ratio breaker: rejected records above threshold of fetched.
@@ -411,8 +439,8 @@ class Command(MonitoredCommand):  # NOSONAR
 
         # Count-drop breaker: compare accepted against the median of previous
         # complete runs. Small sources are exempt because their counts are
-        # naturally volatile.
-        active_postings = Posting.objects.filter(source=source, gone_at__isnull=True).count()
+        # naturally volatile. ``active_postings`` is captured before this run
+        # processes records so it is not skewed by postings created mid-run.
         if active_postings >= config.anomaly_small_source_max_postings:
             previous_accepted = list(
                 SyncRun.objects.filter(
@@ -433,7 +461,8 @@ class Command(MonitoredCommand):  # NOSONAR
                     return SyncRun.Anomaly.COUNT_DROP
 
         # Mass-expiry breaker: the run would mark more than threshold of the
-        # source's active postings gone. Held until L09 populates would_expire.
+        # source's active postings gone. ``run.would_expire`` was computed by
+        # _compute_would_expire before detection and preserved on the run.
         if (
             active_postings > 0
             and run.would_expire > 0
@@ -497,14 +526,27 @@ class Command(MonitoredCommand):  # NOSONAR
             }
 
         accepted_by = operator or "sync_source"
-        run.accepted_by = accepted_by
-        # Keep the run incomplete: an anomalous run is never a normal complete run.
-        run.complete = False
-        run.save(update_fields=["accepted_by", "complete"])
-
-        # Held expiry actions (missing_runs / would_expire) are released exactly
-        # once by L08D/L09, which reads accepted_by to skip re-application.
-        # This method only records the audited acceptance transition.
+        # Apply the held expiry actions exactly once, transactionally, gated by
+        # the accepted_by idempotency check above (a second acceptance returns
+        # early before reaching this block). complete stays False: an anomalous
+        # run is never a normal complete run.
+        with transaction.atomic():
+            run.refresh_from_db()
+            if run.accepted_by:
+                # Another process accepted concurrently; treat as idempotent no-op.
+                return {
+                    "source": slug,
+                    "run_id": run_id,
+                    "outcome": "anomaly_already_accepted",
+                    "accepted_by": run.accepted_by,
+                    "complete": run.complete,
+                }
+            run.accepted_by = accepted_by
+            run.complete = False
+            # Release the held would_expire exactly once: cancel the pending
+            # expiry so accepted anomalies do not later delete postings.
+            run.would_expire = 0
+            run.save(update_fields=["accepted_by", "complete", "would_expire"])
 
         return {
             "source": slug,
