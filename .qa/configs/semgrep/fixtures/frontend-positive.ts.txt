@@ -1,0 +1,26 @@
+// Positive fixtures for .security/semgrep.yml frontend project rules.
+// Stored with a .txt suffix so the repository scan does not treat the
+// intentionally unsafe snippets as production code. verify-rules.sh copies
+// this file to a temporary .ts file and asserts every marked line is reported.
+
+// expect: project-ts-no-inner-html-assignment
+document.body.innerHTML = userInput;
+
+// expect: project-ts-no-eval-or-function-constructor
+const result = eval(userInput);
+
+// expect: project-ts-no-eval-or-function-constructor
+const fn = new Function("return " + userInput);
+
+// expect: project-ts-no-document-write
+document.write(userInput);
+
+// expect: project-ts-no-sensitive-web-storage
+localStorage.setItem("auth_token", token);
+
+// expect: project-ts-no-sensitive-web-storage
+sessionStorage.setItem("sessionSecret", value);
+
+declare const userInput: string;
+declare const token: string;
+declare const value: string;

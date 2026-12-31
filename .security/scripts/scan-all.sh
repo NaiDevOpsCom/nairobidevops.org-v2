@@ -2,19 +2,34 @@
 # Complete repository security scan:
 #   - frontend: lockfile-lint + npm audit
 #   - backend:  pip check + pip-audit + Bandit
-#   - repository-wide: Semgrep + Gitleaks + Trivy filesystem scan
+#   - repository-wide: Semgrep + Gitleaks + Trivy filesystem scan (mandatory)
+#   - optional cross-check: OSV-Scanner (non-blocking, matching CI policy)
 #
 # Run from anywhere; the script changes to the repository root first.
-# Each stage runs even if an earlier stage fails, then the script exits non-zero
-# if any stage failed. Reports are written to a temporary directory (or to
-# SECURITY_REPORT_DIR if set) and are never written into the repository.
+# Each mandatory stage runs even if an earlier stage fails, then the script
+# exits non-zero if any mandatory stage failed. Optional stages are labelled
+# and never turn a failing scan green.
+# Reports are written to a temporary directory (or to SECURITY_REPORT_DIR if
+# set) and are never written into the repository.
 #
-# Policy: .security/SECURITY-POLICY.md.
+# Usage:
+#   .security/scripts/scan-all.sh              # run the full scan
+#   .security/scripts/scan-all.sh --check-tools # print tool status and exit
+#
+# Policy: .security/SECURITY-POLICY.md. Local install notes:
+# .security/LOCAL-TOOLS.md.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
+
+SEMGREP_VERSION="1.190.0"
+GITLEAKS_VERSION="8.24.0"
+TRIVY_VERSION="0.70.0"
+OSV_VERSION="2.8.1"
+MISSING_MANDATORY=0
+OPTIONAL_SKIPPED=0
 
 die() {
   printf 'ERROR: %s\n' "$*" >&2
@@ -25,14 +40,135 @@ require_command() {
   local name="$1" hint="$2"
   if ! command -v "$name" >/dev/null 2>&1; then
     printf 'ERROR: required tool "%s" was not found on PATH.\n%s\n' "$name" "$hint" >&2
-    exit 127
+    MISSING_MANDATORY=1
+    return 1
   fi
+  return 0
 }
 
+# Compare the detected tool version against the CI pin.
+# Args: label, detected, expected, hint
+check_version() {
+  local label="$1" detected="$2" expected="$3" hint="$4"
+  if [ -z "$detected" ]; then
+    printf 'ERROR: could not determine %s version from the installed binary.\n%s\n' \
+      "$label" "$hint" >&2
+    MISSING_MANDATORY=1
+    return 1
+  fi
+  case "$detected" in
+    *"$expected"*) return 0 ;;
+  esac
+  printf 'ERROR: %s %s does not match the CI pin (%s).\n%s\n' \
+    "$label" "$detected" "$expected" "$hint" >&2
+  MISSING_MANDATORY=1
+  return 1
+}
+
+detect_gitleaks_version() {
+  gitleaks version 2>/dev/null | head -n1 | sed -E 's/^v?([0-9][0-9.]*).*/\1/' || true
+}
+
+detect_semgrep_version() {
+  semgrep --version 2>/dev/null | head -n1 | sed -E 's/.*([0-9]+\.[0-9]+\.[0-9]+).*/\1/' || true
+}
+
+detect_trivy_version() {
+  trivy --version 2>/dev/null | sed -nE 's/^Version:[[:space:]]*v?([^[:space:]]+).*/\1/p' | head -n1 || true
+}
+
+detect_osv_version() {
+  osv-scanner --version 2>/dev/null | head -n1 | sed -E 's/.*([0-9]+\.[0-9]+\.[0-9]+).*/\1/' || true
+}
+
+check_tools() {
+  local check_only="${1:-0}"
+  local node_ok=1 semgrep_ok=1 gitleaks_ok=1 trivy_ok=1 osv_present=1 osv_ok=1
+
+  if require_command node 'Install Node.js 22 (needed for the frontend scan and SARIF checks).'; then
+    printf 'OK   node %s\n' "$(node --version 2>/dev/null | sed 's/^v//')"
+  else
+    node_ok=0
+  fi
+
+  if require_command semgrep "Install Semgrep ${SEMGREP_VERSION} in an isolated environment, e.g.: pipx install semgrep==${SEMGREP_VERSION} (see .security/LOCAL-TOOLS.md)."; then
+    local semgrep_v
+    semgrep_v="$(detect_semgrep_version)"
+    if check_version "Semgrep" "$semgrep_v" "$SEMGREP_VERSION" "Install Semgrep ${SEMGREP_VERSION} exactly (see .security/LOCAL-TOOLS.md)."; then
+      printf 'OK   semgrep %s\n' "$semgrep_v"
+    else
+      semgrep_ok=0
+    fi
+  else
+    semgrep_ok=0
+  fi
+
+  if require_command gitleaks "Install Gitleaks v${GITLEAKS_VERSION} from the official release into ~/.local/bin (verify the checksum; see .security/LOCAL-TOOLS.md)."; then
+    local gitleaks_v
+    gitleaks_v="$(detect_gitleaks_version)"
+    if check_version "Gitleaks" "$gitleaks_v" "$GITLEAKS_VERSION" "Install Gitleaks ${GITLEAKS_VERSION} exactly (see .security/LOCAL-TOOLS.md)."; then
+      printf 'OK   gitleaks %s\n' "$gitleaks_v"
+    else
+      gitleaks_ok=0
+    fi
+  else
+    gitleaks_ok=0
+  fi
+
+  if require_command trivy "Install Trivy v${TRIVY_VERSION} from the official release (see .security/LOCAL-TOOLS.md). A local 'dev' build is not equivalent to the CI pin."; then
+    local trivy_v
+    trivy_v="$(detect_trivy_version)"
+    if check_version "Trivy" "$trivy_v" "$TRIVY_VERSION" "Install Trivy ${TRIVY_VERSION} exactly; local 'Version: dev' builds are rejected (see .security/LOCAL-TOOLS.md)."; then
+      printf 'OK   trivy %s\n' "$trivy_v"
+    else
+      trivy_ok=0
+    fi
+  else
+    trivy_ok=0
+  fi
+
+  if command -v osv-scanner >/dev/null 2>&1; then
+    local osv_v
+    osv_v="$(detect_osv_version)"
+    if [ "$osv_v" = "$OSV_VERSION" ]; then
+      printf 'OK   osv-scanner %s (optional cross-check)\n' "$osv_v"
+    else
+      printf 'WARN osv-scanner %s does not match the optional CI pin (%s); optional stage will be skipped.\n' \
+        "${osv_v:-unknown}" "$OSV_VERSION"
+      osv_ok=0
+    fi
+  else
+    printf 'SKIP osv-scanner not installed (optional cross-check, non-blocking).\n'
+    osv_present=0
+  fi
+
+  if [ "$check_only" -eq 1 ]; then
+    if [ "$MISSING_MANDATORY" -ne 0 ]; then
+      printf '\nTool check failed: one or more mandatory tools are missing or version-mismatched.\n' >&2
+      return 1
+    fi
+    printf '\nAll mandatory security tools are available with the pinned versions.\n'
+    return 0
+  fi
+  [ "$node_ok" = 1 ] && [ "$semgrep_ok" = 1 ] && [ "$gitleaks_ok" = 1 ] && [ "$trivy_ok" = 1 ] && [ "$osv_present" = 1 ] && [ "$osv_ok" = 1 ]
+}
+
+if [ "${1:-}" = "--check-tools" ]; then
+  check_tools 1
+  exit $?
+fi
+
+if [ "$#" -gt 0 ]; then
+  die "Unknown argument: $1 (supported: --check-tools)"
+fi
+
+check_tools 0 || true
+if [ "$MISSING_MANDATORY" -ne 0 ]; then
+  printf '\nERROR: refusing to run an incomplete security scan. Install the missing/mismatched tools listed above.\n' >&2
+  exit 127
+fi
+
 require_command node 'Install Node.js 22 (needed for the frontend scan and SARIF checks).'
-require_command semgrep 'Install Semgrep 1.190.0 in an isolated environment, e.g.: pipx install semgrep==1.190.0 (on Kali/PEP 668 systems, prefer pipx over system pip). See .security/README.md.'
-require_command gitleaks 'Install Gitleaks v8.24.0 from the official release into ~/.local/bin (verify the release checksum; do not use system pip). See .security/README.md.'
-require_command trivy 'Install Trivy v0.70.0 from the official release or a distribution package. See .security/README.md.'
 
 [ -d "$REPO_ROOT/frontend" ] || die "frontend directory not found"
 [ -d "$REPO_ROOT/backend" ] || die "backend directory not found"
@@ -187,10 +323,40 @@ printf '\n==> Trivy filesystem scan (.security/trivy.yaml)\n'
 if trivy --config "$REPO_ROOT/.security/trivy.yaml" --quiet fs "$REPO_ROOT" \
   --format sarif \
   --output "$REPORT_DIR/trivy.sarif"; then
-  printf 'PASS: Trivy filesystem scan\n'
+  if [ ! -s "$REPORT_DIR/trivy.sarif" ]; then
+    printf 'FAIL: Trivy did not produce a SARIF report\n' >&2
+    overall=1
+  else
+    printf 'PASS: Trivy filesystem scan\n'
+  fi
 else
   printf 'FAIL: Trivy reported HIGH/CRITICAL findings or could not complete\n' >&2
   overall=1
+fi
+
+# Optional non-blocking cross-check, mirroring .github/workflows/security.yml.
+# A finding or failure here is informational; the authoritative dependency
+# gates remain npm audit and pip-audit.
+printf '\n==> OSV-Scanner cross-check (optional, non-blocking)\n'
+if ! command -v osv-scanner >/dev/null 2>&1; then
+  printf 'SKIP (optional): osv-scanner not installed.\n'
+  OPTIONAL_SKIPPED=1
+elif [ "$(detect_osv_version)" != "$OSV_VERSION" ]; then
+  printf 'SKIP (optional): osv-scanner %s does not match CI pin %s.\n' \
+    "$(detect_osv_version)" "$OSV_VERSION"
+  OPTIONAL_SKIPPED=1
+else
+  osv_rc=0
+  osv-scanner scan source \
+    --lockfile "$REPO_ROOT/frontend/package-lock.json" \
+    --lockfile "$REPO_ROOT/backend/requirements.txt" \
+    --format sarif \
+    --output-file "$REPORT_DIR/osv-scanner.sarif" || osv_rc=$?
+  if [ "$osv_rc" -eq 0 ]; then
+    printf 'PASS (optional): OSV-Scanner cross-check\n'
+  else
+    printf 'INFO (optional): OSV-Scanner reported findings or failed (exit %s); non-blocking.\n' "$osv_rc"
+  fi
 fi
 
 if [ -n "${SECURITY_REPORT_DIR:-}" ]; then
@@ -201,4 +367,7 @@ if [ "$overall" -ne 0 ]; then
   printf '\nSecurity scan failed.\n' >&2
   exit 1
 fi
-printf '\nAll security scans passed.\n'
+printf '\nAll mandatory security scans passed.\n'
+if [ "$OPTIONAL_SKIPPED" -ne 0 ]; then
+  printf 'Note: optional OSV-Scanner cross-check was skipped.\n'
+fi

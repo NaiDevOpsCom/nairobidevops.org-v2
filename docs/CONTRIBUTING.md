@@ -82,24 +82,24 @@ for backend setup.
 
 ### Branching Strategy
 
-We use a branching model based on `main` and `pre-dev` (staging) branches:
+We use a branching model based on `main` and `pre-staging` (staging) branches:
 
 | Branch               | Role        | Description                                                                                                       |
 | :------------------- | :---------- | :---------------------------------------------------------------------------------------------------------------- |
-| **`main`**           | Production  | The stable, live version of the application. Direct pushes are disabled. All changes come from `pre-dev`.         |
-| **`pre-dev`**        | Staging     | The primary integration branch. All new features, bug fixes, and chores are merged here first for testing and QA. |
-| **Feature Branches** | Development | Short-lived branches (e.g., `feature/`, `bugfix/`) created from `pre-dev` for all development work.               |
+| **`main`**           | Production  | The stable, live version of the application. Direct pushes are disabled. All changes come from `pre-staging`.         |
+| **`pre-staging`**        | Staging     | The primary integration branch. All new features, bug fixes, and chores are merged here first for testing and QA. |
+| **Feature Branches** | Development | Short-lived branches (e.g., `feature/`, `bugfix/`) created from `pre-staging` for all development work.               |
 
 ### Contribution Steps
 
-1.  **Sync with `pre-dev`**: Before starting, make sure your local `pre-dev` branch is up-to-date.
+1.  **Sync with `pre-staging`**: Before starting, make sure your local `pre-staging` branch is up-to-date.
 
     ```bash
-    git checkout pre-dev
-    git pull origin pre-dev
+    git checkout pre-staging
+    git pull origin pre-staging
     ```
 
-2.  **Create a New Branch**: Create a descriptive branch name from `pre-dev` using our naming convention.
+2.  **Create a New Branch**: Create a descriptive branch name from `pre-staging` using our naming convention.
 
     **Format**: `<type>/<short-description>`
 
@@ -153,7 +153,7 @@ We use a branching model based on `main` and `pre-dev` (staging) branches:
     git push origin feature/user-profile-card
     ```
 
-7.  **Open a Pull Request**: Go to the repository on GitHub and open a Pull Request from your branch to the `pre-dev` branch.
+7.  **Open a Pull Request**: Go to the repository on GitHub and open a Pull Request from your branch to the `pre-staging` branch.
 
 ---
 
@@ -226,7 +226,7 @@ chore(deps): bump react-query version
 
 ### The PR Process
 
-1.  **Target the `pre-dev` Branch**: Ensure your Pull Request (PR) is targeting the `pre-dev` branch.
+1.  **Target the `pre-staging` Branch**: Ensure your Pull Request (PR) is targeting the `pre-staging` branch.
 2.  **Provide a Clear Description**: Fill out the PR template with a clear title and a detailed description of the changes.
 3.  **Pass CI Checks**: All local checks (lint, test, build) **must** pass before pushing, and automated checks (Dependency Review, Build Verification) must pass before merging.
 
@@ -240,7 +240,7 @@ chore(deps): bump react-query version
 
 - Maintainers will review your PR.
 - Address any feedback and resolve conversations.
-- Once approved, your PR will be merged into `pre-dev`.
+- Once approved, your PR will be merged into `pre-staging`.
 
 ---
 

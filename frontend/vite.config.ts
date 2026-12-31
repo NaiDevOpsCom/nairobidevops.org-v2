@@ -35,7 +35,6 @@ export default defineConfig(({ mode }) => {
     "production",
     "staging",
     "main",
-    "pre-dev",
     "pre-staging",
     "feat/jobpage01",
   ].includes(branch);

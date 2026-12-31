@@ -1,0 +1,11 @@
+// Negative fixtures for .security/semgrep.yml frontend project rules:
+// none of these safe patterns should be reported.
+
+document.body.textContent = userInput;
+const value = JSON.parse(userInput);
+const safe = Number.parseInt(userInput, 10);
+setTimeout(() => {
+  console.log("done");
+}, 1000);
+
+declare const userInput: string;
