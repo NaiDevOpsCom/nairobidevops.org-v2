@@ -1,0 +1,34 @@
+{
+  "job-count": 2,
+  "total-job-count": 2,
+  "jobs": [
+    {
+      "id": 2091220,
+      "url": "https://remotive.com/remote-jobs/finance/relentlessly-curious-payments-operations-specialist-2091220",
+      "title": "Relentlessly Curious Payments Operations Specialist",
+      "company_name": "YNAB",
+      "company_logo": "https://remotive.com/job/2091220/logo",
+      "category": "Finance",
+      "tags": ["accounting", "go", "sql", "payroll", "fintech"],
+      "job_type": "full_time",
+      "publication_date": "2026-12-17T08:53:56",
+      "candidate_required_location": "USA",
+      "salary": "$75k - $95k",
+      "description": "<div class=\"h2\">About Us</div><p>YNAB is a fintech company.</p>"
+    },
+    {
+      "id": 2069746,
+      "url": "https://remotive.com/remote-jobs/software-development/tech-lead-full-stack-rails-engineer-2069746",
+      "title": "Tech Lead Full-Stack Rails Engineer",
+      "company_name": "Mitre Media",
+      "company_logo": "https://remotive.com/job/2069746/logo",
+      "category": "Software Development",
+      "tags": ["ruby/rails", "postgresql", "react", "kubernetes", "docker"],
+      "job_type": "full_time",
+      "publication_date": "2026-12-14T20:34:41",
+      "candidate_required_location": "USA, Canada, USA timezones",
+      "salary": "$130k - $180k",
+      "description": "<div class=\"h2\">About Us</div><p>Mitre Media builds full-stack Rails applications.</p>"
+    }
+  ]
+}
