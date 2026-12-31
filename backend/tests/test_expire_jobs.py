@@ -17,13 +17,18 @@ Database tests need MySQL 8.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
+from django.db import connection
 
 from apps.catalog.management.commands.expire_jobs import Command
 from apps.catalog.models import Job, Posting, Source
 
 NOW = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
+
+
+_counter = 0
 
 
 def make_job(
@@ -36,6 +41,8 @@ def make_job(
 ) -> Job:
     from apps.catalog.models import Company
 
+    global _counter
+    _counter += 1
     company, _ = Company.objects.get_or_create(name="Acme", normalized_name="acme")
     source, _ = Source.objects.get_or_create(
         slug=source_slug,
@@ -48,8 +55,8 @@ def make_job(
     job = Job.objects.create(
         company=company,
         company_name="Acme",
-        title="Senior DevOps Engineer",
-        dedup_key="k" * 64,
+        title=f"Senior DevOps Engineer {_counter}",
+        dedup_key=f"k{_counter:063d}",
         posted_at=posted_at,
         closes_at=closes_at,
         status=status,
@@ -57,13 +64,13 @@ def make_job(
     Posting.objects.create(
         job=job,
         source=source,
-        external_id="ext-1",
+        external_id=f"ext-{_counter}",
         apply_url="https://example.com/apply/1",
     )
     return job
 
 
-def run_expire_jobs(now: datetime = NOW) -> dict:
+def run_expire_jobs(now: datetime = NOW) -> dict[str, object]:
     """Run expire_jobs directly, bypassing MonitoredCommand handle (tests only)."""
     cmd = Command()
     result = cmd.run(now=now.isoformat())
@@ -181,14 +188,37 @@ def test_expire_jobs_idempotent_re_run() -> None:
 # ── concurrency ─────────────────────────────────────────────────────────
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_concurrent_expire_jobs_no_double_expiry() -> None:
-    """Two concurrent expire_jobs runs expire the job exactly once."""
+    """Two concurrent expire_jobs runs expire the job exactly once.
+
+    Worker threads synchronize on a barrier so both transactions start at the
+    same time, exercising the row lock in ``expire_job``. Exactly one should
+    perform the transition; the other is a no-op.
+    """
+    import threading
+
     job = make_job(closes_at=NOW - timedelta(days=1))
+    connection.commit()
 
-    run_expire_jobs(now=NOW)
-    run_expire_jobs(now=NOW)
+    barrier = threading.Barrier(2)
+    outcomes: list[dict[str, Any]] = []
+    lock = threading.Lock()
 
+    def _expire() -> None:
+        barrier.wait(timeout=10)
+        result = run_expire_jobs(now=NOW)
+        with lock:
+            outcomes.append(result)
+
+    threads = [threading.Thread(target=_expire) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    expired_count = sum(1 for r in outcomes if r.get("expired_close_date", 0) == 1)
+    assert expired_count == 1, f"expected exactly one expiry, got {expired_count}"
     job.refresh_from_db()
     assert job.status == Job.Status.EXPIRED
     assert Job.objects.filter(status=Job.Status.EXPIRED).count() == 1
