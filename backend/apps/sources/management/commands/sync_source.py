@@ -30,7 +30,8 @@ from django.core.management.base import CommandError, CommandParser
 from django.db import transaction
 from django.utils import timezone
 
-from apps.catalog.models import Posting, Source, SyncRun
+from apps.catalog.lifecycle import expire_job
+from apps.catalog.models import Job, Posting, Source, SyncRun
 from apps.common import cachekeys
 from apps.common.monitored import MonitoredCommand
 from apps.ingest.dedupe import DedupeResult, finalize_seen_postings, record_job
@@ -285,6 +286,12 @@ class Command(MonitoredCommand):  # NOSONAR
         if complete and seen_posting_ids:
             finalize_seen_postings(seen_posting_ids)
 
+        # --- absence-based expiry (end of each sync run, issue #540 L09) ---
+        # Only complete, non-anomalous runs may change missing_runs / gone_at.
+        # Rolling-window sources (complete_snapshot=False) never expire by absence.
+        if complete and source.complete_snapshot:
+            self._apply_absence_rules(source, set(seen_posting_ids), now)
+
         self._write_run_outcome(
             run, source, fetched, accepted, rejected, anomaly, complete, anything_changed
         )
@@ -302,6 +309,54 @@ class Command(MonitoredCommand):  # NOSONAR
         return int(
             Posting.objects.filter(source=source, gone_at__isnull=True, missing_runs__gte=1).count()
         )
+
+    def _apply_absence_rules(
+        self,
+        source: Source,
+        seen_posting_ids: set[int],
+        now: datetime,
+    ) -> None:
+        """Mark postings omitted from this complete run as absent.
+
+        For complete-snapshot sources only (rolling-window feeds never expire
+        by absence). Each existing posting of this source that was not seen in
+        the run has ``missing_runs`` incremented; once ``missing_runs >= 2``
+        (two consecutive complete runs that omit it) the posting is marked
+        ``gone_at``. When every posting of a job is gone, the job transitions
+        ``active -> expired`` via :func:`apps.catalog.lifecycle.expire_job`.
+
+        Runs only on clean complete non-anomalous runs (guaranteed by the
+        caller), so failed / partial / skipped / anomalous runs never expire
+        anything (issue #540 task 5; PRD FR-I2).
+        """
+        if not source.complete_snapshot:
+            # Rolling-window source (e.g. RSS): never expire by absence.
+            return
+
+        # Postings of this source still present and not sighted in this run.
+        base = Posting.objects.filter(source=source, gone_at__isnull=True)
+        if seen_posting_ids:
+            base = base.exclude(pk__in=seen_posting_ids)
+        unseen = list(base.select_related("job"))
+
+        if not unseen:
+            return
+
+        affected_job_ids = {posting.job_id for posting in unseen}
+        for posting in unseen:
+            posting.missing_runs = (posting.missing_runs or 0) + 1
+            if posting.missing_runs >= 2:
+                posting.gone_at = now
+            posting.save(update_fields=["missing_runs", "gone_at"])
+
+        # Expire any active job whose postings are all gone.
+        for job_id in affected_job_ids:
+            job = Job.objects.filter(pk=job_id, status=Job.Status.ACTIVE).first()
+            if job is None:
+                continue
+            still_present = job.postings.filter(gone_at__isnull=True).exists()
+            if not still_present:
+                expire_job(job, reason="absence", now=now)
 
     def _process_records(
         self,
