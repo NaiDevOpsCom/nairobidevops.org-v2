@@ -1,10 +1,7 @@
 name: Release Automation
 
 on:
-  push:
-    branches: [main, "hotfix/**"]
   workflow_dispatch:
-  workflow_call:
     inputs:
       bump:
         description: "Force version bump (major, minor, patch)"
@@ -15,6 +12,17 @@ on:
           - major
           - minor
           - patch
+      version:
+        description: "Explicit version (e.g. 2.0.0). Overrides auto-detection."
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      bump:
+        description: "Force version bump (major, minor, patch)"
+        required: false
+        type: string
+        default: "auto"
       version:
         description: "Explicit version (e.g. 2.0.0). Overrides auto-detection."
         required: false

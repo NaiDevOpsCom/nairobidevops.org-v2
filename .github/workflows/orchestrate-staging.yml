@@ -3,40 +3,65 @@ name: Orchestrate Staging Deployment
 on:
   push:
     branches: [pre-staging]
+  workflow_dispatch:
 
 permissions:
   contents: read
-  pull-requests: read
 
-# Cancel in-progress orchestration on the same branch when a newer push arrives.
-# Stale checks are superseded; the deploy job never starts until all needs pass.
+# Workflow-level concurrency cancels stale *orchestration* runs on a new push,
+# but never cancels an already-started deployment (deploy jobs have their own
+# concurrency groups with cancel-in-progress: false).
 concurrency:
   group: orchestrate-staging-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   # ┌─────────────────────────────────────────────────────────────────────┐
   # │ Pre-staging mandatory gates — all run in parallel, deploy waits   │
   # │ for every one to succeed before deployment is initiated.          │
+  # │ Each gate has its own concurrency group so parallel gates cannot    │
+  # │ cancel one another.                                               │
   # └─────────────────────────────────────────────────────────────────────┘
 
   quality-checks:
     name: Quality Gates (Pre-Staging)
+    concurrency:
+      group: orchestrate-staging-quality-checks-${{ github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: write
     uses: ./.github/workflows/staging-checks.yml
     secrets: inherit
 
   hardened-build:
     name: Hardened Build Verification
+    concurrency:
+      group: orchestrate-staging-hardened-build-${{ github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: read
     uses: ./.github/workflows/hardened-build-check.yml
     secrets: inherit
 
   project-checks:
     name: Project Checks
+    concurrency:
+      group: orchestrate-staging-project-checks-${{ github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
     uses: ./.github/workflows/project-checks.yml
     secrets: inherit
 
   security-policy:
     name: Validate Security Policy
+    concurrency:
+      group: orchestrate-staging-security-policy-${{ github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
     uses: ./.github/workflows/validate-security-policy.yml
     secrets: inherit
 
@@ -48,5 +73,10 @@ jobs:
   deploy-staging:
     name: Deploy to Staging (cPanel)
     needs: [quality-checks, hardened-build, project-checks, security-policy]
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    permissions:
+      contents: read
     uses: ./.github/workflows/staging-deploy.yml
     secrets: inherit

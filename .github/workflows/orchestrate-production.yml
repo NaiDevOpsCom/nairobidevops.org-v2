@@ -3,45 +3,76 @@ name: Orchestrate Production Deployment
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
-  pull-requests: read
 
-# Cancel in-progress orchestration on the same branch when a newer push arrives.
-# Stale checks are superseded; the deploy job never starts until all needs pass.
+# Workflow-level concurrency cancels stale *orchestration* runs on a new push,
+# but never cancels an already-started deployment (deploy jobs have their own
+# concurrency groups with cancel-in-progress: false).
 concurrency:
   group: orchestrate-production-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   # ┌─────────────────────────────────────────────────────────────────────┐
   # │ Production mandatory gates — all run in parallel, deploy waits    │
   # │ for every one to succeed before deployment is initiated.          │
+  # │ Each gate has its own concurrency group so parallel gates cannot    │
+  # │ cancel one another.                                               │
   # └─────────────────────────────────────────────────────────────────────┘
 
   hardened-build:
     name: Hardened Build Verification
+    concurrency:
+      group: orchestrate-production-hardened-build-${{ github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: read
     uses: ./.github/workflows/hardened-build-check.yml
     secrets: inherit
 
   codeql:
     name: CodeQL SAST
+    concurrency:
+      group: orchestrate-production-codeql-${{ github.ref }}
+      cancel-in-progress: true
+    permissions:
+      security-events: write
+      contents: read
     uses: ./.github/workflows/codeql.yml
     secrets: inherit
 
   project-checks:
     name: Project Checks
+    concurrency:
+      group: orchestrate-production-project-checks-${{ github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
     uses: ./.github/workflows/project-checks.yml
     secrets: inherit
 
   security-policy:
     name: Validate Security Policy
+    concurrency:
+      group: orchestrate-production-security-policy-${{ github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
     uses: ./.github/workflows/validate-security-policy.yml
     secrets: inherit
 
   release:
     name: Release Automation
+    concurrency:
+      group: orchestrate-production-release-${{ github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: write
+      pull-requests: read
     uses: ./.github/workflows/release.yml
     secrets: inherit
 
@@ -53,5 +84,10 @@ jobs:
   deploy-production:
     name: Deploy to Production (cPanel)
     needs: [hardened-build, codeql, project-checks, security-policy, release]
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
     uses: ./.github/workflows/deploy.yml
     secrets: inherit
