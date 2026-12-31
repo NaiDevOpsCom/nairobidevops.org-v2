@@ -1,0 +1,57 @@
+name: Orchestrate Production Deployment
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+# Cancel in-progress orchestration on the same branch when a newer push arrives.
+# Stale checks are superseded; the deploy job never starts until all needs pass.
+concurrency:
+  group: orchestrate-production-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ┌─────────────────────────────────────────────────────────────────────┐
+  # │ Production mandatory gates — all run in parallel, deploy waits    │
+  # │ for every one to succeed before deployment is initiated.          │
+  # └─────────────────────────────────────────────────────────────────────┘
+
+  hardened-build:
+    name: Hardened Build Verification
+    uses: ./.github/workflows/hardened-build-check.yml
+    secrets: inherit
+
+  codeql:
+    name: CodeQL SAST
+    uses: ./.github/workflows/codeql.yml
+    secrets: inherit
+
+  project-checks:
+    name: Project Checks
+    uses: ./.github/workflows/project-checks.yml
+    secrets: inherit
+
+  security-policy:
+    name: Validate Security Policy
+    uses: ./.github/workflows/validate-security-policy.yml
+    secrets: inherit
+
+  release:
+    name: Release Automation
+    uses: ./.github/workflows/release.yml
+    secrets: inherit
+
+  # ┌─────────────────────────────────────────────────────────────────────┐
+  # │ Deployment — starts ONLY after all five gates report success.      │
+  # │ SSH/cPanel logic inside deploy.yml is unchanged.                   │
+  # └─────────────────────────────────────────────────────────────────────┘
+
+  deploy-production:
+    name: Deploy to Production (cPanel)
+    needs: [hardened-build, codeql, project-checks, security-policy, release]
+    uses: ./.github/workflows/deploy.yml
+    secrets: inherit

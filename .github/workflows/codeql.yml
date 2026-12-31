@@ -22,6 +22,7 @@ on:
     branches: ["main"]
   schedule:
     - cron: "34 17 * * 5"
+  workflow_call:
 
 jobs:
   analyze:

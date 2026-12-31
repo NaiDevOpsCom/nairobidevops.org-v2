@@ -14,6 +14,7 @@ on:
     branches: [pre-staging]
   pull_request:
     branches: [pre-staging]
+  workflow_call:
 
 # Global environment variables for all jobs
 env:
