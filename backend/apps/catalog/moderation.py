@@ -61,6 +61,9 @@ def _decide(job_id: int, status: str, decision: str, by: str) -> Job:
             from apps.catalog.lifecycle import expire_job
 
             expire_job(job, reason="absence", now=timezone.now())
+            # Refresh so callers and job_decided signal listeners observe the
+            # final status (EXPIRED), not the pre-expiry ACTIVE state.
+            job.refresh_from_db()
         job_decided.send(sender=Job, job=job, decision=decision, by=by)
     return job
 
