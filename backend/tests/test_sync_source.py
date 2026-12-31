@@ -19,11 +19,12 @@ import yaml
 from django.core.management import call_command
 from django.core.management.base import CommandError
 
-from apps.catalog.models import Source, SyncRun
+from apps.catalog.models import Company, Job, Posting, Source, SyncRun
 from apps.ingest.dedupe import DedupeResult, record_job
 from apps.ingest.pipeline import ProcessedJob
 from apps.sources.collector import HttpResponse
 from apps.sources.management.commands.sync_source import Command
+from apps.sources.schemas import SourceConfig
 
 pytestmark = pytest.mark.django_db
 
@@ -129,17 +130,42 @@ def test_malformed_records_are_rejected_and_counted() -> None:
         result = run_command("remotive")
 
     run = SyncRun.objects.get(source=source)
-    assert run.status == SyncRun.Status.SUCCESS
-    assert run.complete is True
+    # 1 of 3 fetched records rejected (33%) exceeds the 20% reject-ratio
+    # breaker, so the run is anomalous: held, incomplete, and nothing expires.
+    assert run.status == SyncRun.Status.PARTIAL
+    assert run.complete is False
+    assert run.anomaly == SyncRun.Anomaly.REJECT_RATIO
     assert run.fetched == 3  # what arrived, not the limit
     assert run.accepted == 2
     assert run.rejected == 1  # the malformed None record
     assert result["rejected"] == 1
+    assert result["outcome"] == "partial"
 
+    # Records that normalized are still stored; only expiry is suppressed.
     from apps.catalog.models import Job, Posting
 
     assert Job.objects.count() == 2
     assert Posting.objects.count() == 2
+
+    # No expiry was applied: no posting was marked gone and missing_runs is unchanged.
+    for posting in Posting.objects.all():
+        assert posting.gone_at is None
+        assert posting.missing_runs == 0
+
+
+def test_healthy_live_run_has_no_anomaly() -> None:
+    source = make_source()
+    body = load_fixture("live.json")  # 3 valid jobs
+    client = FakeHttpClient([HttpResponse(200, body)])
+
+    with patch("apps.sources.management.commands.sync_source.HttpxClient", return_value=client):
+        result = run_command("remotive")
+
+    run = SyncRun.objects.get(source=source)
+    assert run.status == SyncRun.Status.SUCCESS
+    assert run.complete is True
+    assert run.anomaly == ""
+    assert result["outcome"] == "success"
 
 
 # ── idempotency ─────────────────────────────────────────────────────────
@@ -455,6 +481,178 @@ def test_accept_anomaly_unknown_run_raises() -> None:
     with pytest.raises(CommandError) as exc_info:
         cmd.run(slug="remotive", accept_anomaly="00000000000000000000000000000000")
     assert "unknown run id" in str(exc_info.value)
+
+
+# ── anomaly breaker rules (issue #539, L08D) ────────────
+
+
+def _make_posting(source: Source, external_id: str, now: datetime) -> Posting:
+    company = Company.objects.create(name=external_id, normalized_name=external_id.lower())
+    job = Job.objects.create(
+        company=company,
+        company_name=external_id,
+        title=f"Job {external_id}",
+        slug=f"job-{external_id}",
+        dedup_key=f"dedup-{external_id}",
+        posted_at=now,
+    )
+    return Posting.objects.create(
+        job=job,
+        source=source,
+        external_id=external_id,
+        source_url=f"https://example.com/{external_id}",
+        apply_url=f"https://example.com/{external_id}",
+    )
+
+
+def _seed_baseline_runs(source: Source, now: datetime, accepted: int = 10, count: int = 5) -> None:
+    for _ in range(count):
+        SyncRun.objects.create(
+            source=source,
+            status=SyncRun.Status.SUCCESS,
+            complete=True,
+            accepted=accepted,
+            fetched=accepted,
+            started_at=now,
+        )
+
+
+def test_count_drop_trips_when_accepted_well_below_baseline_and_holds_expiry() -> None:
+    source = make_source()
+    now = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
+    # 10 active postings keeps the source out of the small-source exemption.
+    for i in range(10):
+        _make_posting(source, f"ext-{i}", now)
+    _seed_baseline_runs(source, now, accepted=10, count=5)
+
+    # This run accepts only 3 jobs (< 60% of the 10-job median) with no
+    # rejections, so reject_ratio stays quiet and count_drop trips.
+    body = load_fixture("live.json")  # 3 valid jobs -> accepted=3, rejected=0
+    client = FakeHttpClient([HttpResponse(200, body)])
+
+    with patch("apps.sources.management.commands.sync_source.HttpxClient", return_value=client):
+        result = run_command("remotive")
+
+    run = SyncRun.objects.get(run_id=result["run_id"])
+    assert run.anomaly == SyncRun.Anomaly.COUNT_DROP
+    assert run.complete is False
+    assert run.status == SyncRun.Status.PARTIAL
+    assert result["outcome"] == "partial"
+
+    # Nothing expired: pre-existing postings are untouched.
+    for posting in Posting.objects.filter(source=source, external_id__startswith="ext-"):
+        posting.refresh_from_db()
+        assert posting.gone_at is None
+        assert posting.missing_runs == 0
+
+
+def test_small_source_exempt_from_count_drop() -> None:
+    source = make_source()
+    now = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
+    # Only 3 active postings -> below the 10-posting small-source exemption.
+    for i in range(3):
+        _make_posting(source, f"ext-{i}", now)
+    _seed_baseline_runs(source, now, accepted=10, count=5)
+
+    # This run accepts only 3 jobs (< 60% of the 10-job median) but the source
+    # is small, so count_drop is skipped and the run stays clean.
+    body = load_fixture("live.json")  # 3 valid jobs
+    client = FakeHttpClient([HttpResponse(200, body)])
+
+    with patch("apps.sources.management.commands.sync_source.HttpxClient", return_value=client):
+        result = run_command("remotive")
+
+    run = SyncRun.objects.get(run_id=result["run_id"])
+    assert run.anomaly == ""
+    assert run.complete is True
+    assert result["outcome"] == "success"
+
+
+def test_detect_anomaly_count_drop_threshold_boundary() -> None:
+    source = make_source()
+    now = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
+    for i in range(10):
+        _make_posting(source, f"ext-{i}", now)
+    _seed_baseline_runs(source, now, accepted=10, count=5)
+    run = SyncRun.objects.create(source=source, started_at=now)
+    config = SourceConfig(
+        slug="remotive",
+        name="Remotive",
+        kind="api_json",
+        schedule="0 8 * * *",
+        daily_fetch_limit=4,
+        freshness_limit_hours=9,
+        urls=["https://remotive.com/api/remote-jobs"],
+        response_key="jobs",
+    )
+    cmd = Command()
+
+    # At the boundary: accepted == 60% of the 10-job median does NOT trip
+    # (the rule uses strict "below").
+    assert (
+        cmd._detect_anomaly(
+            source,
+            run,
+            fetched=6,
+            rejected=0,
+            unexpected_errors=0,
+            accepted=6,
+            config=config,
+        )
+        is None
+    )
+    # Just below the boundary trips count_drop.
+    assert (
+        cmd._detect_anomaly(
+            source,
+            run,
+            fetched=5,
+            rejected=0,
+            unexpected_errors=0,
+            accepted=5,
+            config=config,
+        )
+        == SyncRun.Anomaly.COUNT_DROP
+    )
+
+
+def test_detect_anomaly_reject_ratio() -> None:
+    source = make_source()
+    run = SyncRun.objects.create(source=source)
+    config = SourceConfig(
+        slug="remotive",
+        name="Remotive",
+        kind="api_json",
+        schedule="0 8 * * *",
+        daily_fetch_limit=4,
+        freshness_limit_hours=9,
+        urls=["https://remotive.com/api/remote-jobs"],
+        response_key="jobs",
+        anomaly_reject_ratio_threshold=0.20,
+    )
+    cmd = Command()
+
+    # 1 of 10 rejected (10%) is below 20% -> no trip.
+    assert (
+        cmd._detect_anomaly(
+            source, run, fetched=10, rejected=1, unexpected_errors=0, accepted=9, config=config
+        )
+        is None
+    )
+    # 3 of 10 rejected (30%) exceeds 20% -> reject_ratio trips.
+    assert (
+        cmd._detect_anomaly(
+            source, run, fetched=10, rejected=3, unexpected_errors=0, accepted=7, config=config
+        )
+        == SyncRun.Anomaly.REJECT_RATIO
+    )
+    # fetched == 0 never trips reject_ratio (avoid division by zero).
+    assert (
+        cmd._detect_anomaly(
+            source, run, fetched=0, rejected=0, unexpected_errors=0, accepted=0, config=config
+        )
+        is None
+    )
 
 
 # ── call_command integration ────────────────────────────────────────────

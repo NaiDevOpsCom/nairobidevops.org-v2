@@ -64,6 +64,16 @@ class SourceConfig(BaseModel):
     terms_url: HttpUrl | None = None
     robots_result: str | None = None
 
+    # --- anomaly circuit breaker (issue #539, L08D) -----------------------
+    # Per-source tunable thresholds. Values fall back to these defaults when a
+    # source row predates its YAML config or a field is omitted.
+    anomaly_count_drop_threshold: float = 0.60
+    anomaly_reject_ratio_threshold: float = 0.20
+    anomaly_mass_expiry_threshold: float = 0.30
+    anomaly_count_baseline_runs: int = 5
+    anomaly_count_min_median_jobs: int = 10
+    anomaly_small_source_max_postings: int = 10
+
     @field_validator("slug")
     @classmethod
     def _validate_slug(cls, value: str) -> str:
@@ -95,6 +105,28 @@ class SourceConfig(BaseModel):
         if value < 0:
             field_name = getattr(info, "field_name", "field")
             raise ValueError(f"{field_name} must be >= 0, got {value}")
+        return value
+
+    @field_validator(
+        "anomaly_count_drop_threshold",
+        "anomaly_reject_ratio_threshold",
+        "anomaly_mass_expiry_threshold",
+    )
+    @classmethod
+    def _validate_anomaly_ratio(cls, value: float) -> float:
+        if not 0 < value <= 1:
+            raise ValueError("anomaly ratio threshold must be in (0, 1]")
+        return value
+
+    @field_validator(
+        "anomaly_count_baseline_runs",
+        "anomaly_count_min_median_jobs",
+        "anomaly_small_source_max_postings",
+    )
+    @classmethod
+    def _validate_anomaly_count(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("anomaly count threshold must be >= 1")
         return value
 
     @model_validator(mode="after")
