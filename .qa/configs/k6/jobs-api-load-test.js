@@ -5,8 +5,26 @@ import { Counter } from 'k6/metrics';
 // Staging-only load test for the jobs API.
 // NEVER run against production (nairobidevops.org) without separate explicit approval.
 // Target: staging.nairobidevops.org via K6_BASE_URL env var.
+// Local development may use http://127.0.0.1:8000.
 
-const BASE_URL = __ENV.K6_BASE_URL || 'https://staging.nairobidevops.org';
+const ALLOWED_HOSTS = new Set([
+  'staging.nairobidevops.org',
+  '127.0.0.1',
+  'localhost',
+]);
+
+const rawBaseUrl = __ENV.K6_BASE_URL || 'https://staging.nairobidevops.org';
+const parsedUrl = new URL(rawBaseUrl);
+
+if (!ALLOWED_HOSTS.has(parsedUrl.hostname)) {
+  throw new Error(
+    `Refusing to run load test against unauthorized host '${parsedUrl.hostname}'. ` +
+      `Allowed hosts: ${[...ALLOWED_HOSTS].join(', ')}. ` +
+      `Set K6_BASE_URL to a staging or local URL.`,
+  );
+}
+
+const BASE_URL = rawBaseUrl;
 
 const errorCount = new Counter('errors');
 
@@ -23,18 +41,20 @@ export const options = {
   },
 };
 
-const params = {
-  page: 1,
-  per_page: 20,
+const queryParams = new URLSearchParams({
+  page: '1',
+  per_page: '20',
   track: 'core',
-};
+});
+
+const jobsApiUrl = `${BASE_URL}/job/api/jobs?${queryParams.toString()}`;
 
 export default function () {
-  const res = http.get(`${BASE_URL}/job/api/jobs`, { params });
+  const res = http.get(jobsApiUrl);
 
   const success = check(res, {
     'status is 200': (r) => r.status === 200,
-    'has jobs array': (r) => r.json('jobs') !== undefined,
+    'has jobs array': (r) => Array.isArray(r.json('jobs')),
     'response time < 500ms': (r) => r.timings.duration < 500,
   });
 
