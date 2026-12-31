@@ -32,3 +32,60 @@ rules:
     pattern-either:
       - pattern: subprocess.$FUNC(..., shell=True, ...)
       - pattern: subprocess.Popen(..., shell=True, ...)
+
+  # ── Frontend (TypeScript/JavaScript/React) project rules ────────────────
+  # Rationale: p/default provides broad coverage; these narrow rules target
+  # browser-specific sinks with high confidence and zero expected false
+  # positives in this codebase. A finding blocks CI (WARNING/ERROR) per
+  # .security/SECURITY-POLICY.md. To accept a finding, fix it or record an
+  # approved exception per the policy; do not add # nosemgrep without review.
+  - id: project-ts-no-inner-html-assignment
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: >-
+      Assigning to innerHTML can execute untrusted markup. Use textContent or
+      React rendering instead; if static HTML is intentional, sanitize it and
+      document an approved exception per .security/SECURITY-POLICY.md.
+    pattern: $EL.innerHTML = $VAL
+
+  - id: project-ts-no-eval-or-function-constructor
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >-
+      Dynamic code execution via eval() or the Function constructor is
+      prohibited. Replace it with static code, a lookup table or a safe parser.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+      - pattern: Function(...)
+
+  - id: project-ts-no-document-write
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: >-
+      document.write()/writeln() injects markup into the document and is a
+      DOM-XSS sink. Render through React or update a specific element's
+      textContent instead.
+    pattern-either:
+      - pattern: document.write(...)
+      - pattern: document.writeln(...)
+
+  - id: project-ts-no-sensitive-web-storage
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: >-
+      Do not store tokens, credentials or session secrets in localStorage or
+      sessionStorage; they are readable by any script on the origin. Prefer
+      httpOnly, Secure, SameSite cookies or server-side sessions. If the stored
+      value is genuinely non-sensitive (for example UI preferences), suppress
+      with `// nosemgrep <rule-id> # <reason>` or
+      `/* nosemgrep <rule-id> <reason> */` next to the code, per
+      .security/SECURITY-POLICY.md.
+    pattern-either:
+      - pattern: localStorage.setItem($KEY, $VALUE)
+      - pattern: sessionStorage.setItem($KEY, $VALUE)
+      - pattern: window.localStorage.setItem($KEY, $VALUE)
+      - pattern: window.sessionStorage.setItem($KEY, $VALUE)
+    metavariable-regex:
+      metavariable: $KEY
+      regex: (?i).*(token|secret|password|passwd|auth|session|jwt|credential|api[-_]?key).*

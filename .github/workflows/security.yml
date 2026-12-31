@@ -286,6 +286,16 @@ jobs:
           python -m pip install --no-deps --disable-pip-version-check --require-hashes --only-binary=:all: \
             -r .security/requirements-semgrep.txt
 
+      - name: Setup Node.js (for Semgrep rule verification)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Verify Semgrep project rules against fixtures
+        run: |
+          .qa/configs/semgrep/verify-rules.sh
+
       - name: Run Semgrep (p/default + .security/semgrep.yml)
         id: semgrep
         run: |

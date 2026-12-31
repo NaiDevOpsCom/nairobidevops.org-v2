@@ -105,8 +105,11 @@ graphify-out/
 AGENT.md
 CLAUDE.md
 .github/copilot-instructions.md
+# Shared Copilot instructions are committed at .github/copilot-instructions.md
+!.github/copilot-instructions.md
 
-
+# QA local reports
+.qa/reports/
 
 # Backend
 backend/config.php

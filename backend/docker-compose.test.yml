@@ -1,0 +1,32 @@
+# Ephemeral MySQL 8 for running the backend test suite locally.
+#
+#   docker compose -f backend/docker-compose.test.yml up -d --wait mysql
+#   cd backend && DB_HOST=127.0.0.1 DB_PORT=3306 DB_NAME=ndc_jobs_local \
+#     DB_USER=root DB_PASSWORD=root make test
+#   docker compose -f backend/docker-compose.test.yml down -v
+#
+# These credentials are throwaway local-test values, matching the CI service
+# container in .github/workflows/backend-ci.yml. They are not used anywhere else.
+
+services:
+  mysql:
+    image: mysql:8.0
+    restart: "no"
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_ROOT_HOST: "%"
+      MYSQL_DATABASE: ndc_jobs_local
+    ports:
+      - "127.0.0.1:3306:3306"
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --sql-mode=STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-proot", "--silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
