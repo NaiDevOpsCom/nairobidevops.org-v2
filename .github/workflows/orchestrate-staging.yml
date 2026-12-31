@@ -1,0 +1,52 @@
+name: Orchestrate Staging Deployment
+
+on:
+  push:
+    branches: [pre-staging]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+# Cancel in-progress orchestration on the same branch when a newer push arrives.
+# Stale checks are superseded; the deploy job never starts until all needs pass.
+concurrency:
+  group: orchestrate-staging-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ┌─────────────────────────────────────────────────────────────────────┐
+  # │ Pre-staging mandatory gates — all run in parallel, deploy waits   │
+  # │ for every one to succeed before deployment is initiated.          │
+  # └─────────────────────────────────────────────────────────────────────┘
+
+  quality-checks:
+    name: Quality Gates (Pre-Staging)
+    uses: ./.github/workflows/staging-checks.yml
+    secrets: inherit
+
+  hardened-build:
+    name: Hardened Build Verification
+    uses: ./.github/workflows/hardened-build-check.yml
+    secrets: inherit
+
+  project-checks:
+    name: Project Checks
+    uses: ./.github/workflows/project-checks.yml
+    secrets: inherit
+
+  security-policy:
+    name: Validate Security Policy
+    uses: ./.github/workflows/validate-security-policy.yml
+    secrets: inherit
+
+  # ┌─────────────────────────────────────────────────────────────────────┐
+  # │ Deployment — starts ONLY after all four gates report success.      │
+  # │ SSH/cPanel logic inside staging-deploy.yml is unchanged.           │
+  # └─────────────────────────────────────────────────────────────────────┘
+
+  deploy-staging:
+    name: Deploy to Staging (cPanel)
+    needs: [quality-checks, hardened-build, project-checks, security-policy]
+    uses: ./.github/workflows/staging-deploy.yml
+    secrets: inherit

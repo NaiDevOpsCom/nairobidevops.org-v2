@@ -8,14 +8,7 @@ concurrency:
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - pre-staging
-    paths:
-      - "frontend/**"
-      - ".github/workflows/staging-deploy.yml"
-      - ".github/actions/cache-vite-npm/action.yml"
-      - ".github/actions/django-mount-health-check/action.yml"
+  workflow_call:
 
 jobs:
   build:

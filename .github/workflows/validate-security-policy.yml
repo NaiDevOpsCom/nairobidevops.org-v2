@@ -9,6 +9,7 @@ on:
     branches: [main, pre-staging]
   pull_request:
     branches: [main, pre-staging]
+  workflow_call:
 
 jobs:
   validate-policy:
