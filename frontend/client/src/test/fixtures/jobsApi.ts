@@ -65,25 +65,35 @@ export const sampleJobs: Job[] = [
 
 export function buildJobsResponse(overrides: Partial<JobsResponse> = {}): JobsResponse {
   const jobs = overrides.jobs ?? sampleJobs;
+  const total = jobs.length;
+  const per_page = overrides.per_page ?? 20;
+  const total_pages = total > 0 ? Math.ceil(total / per_page) : 0;
+
+  // Stats and facets describe ALL publicly visible open jobs, not the filtered result,
+  // per docs/jobs-api-contract.md. They stay stable while the user filters.
+  const stats = {
+    open_count: sampleJobs.length,
+    closing_this_week: sampleJobs.filter(
+      (job) => job.days_remaining !== null && job.days_remaining <= 7
+    ).length,
+    last_synced_at: SYNCED_AT,
+  };
+
+  const facets = {
+    track: { core: sampleJobs.length },
+    eligibility: { africa_based: sampleJobs.length },
+    location_type: { africa_remote: sampleJobs.length, africa_onsite: sampleJobs.length },
+    role_type: { "DevOps Engineer": 1, SRE: 1 },
+  };
+
   return {
     jobs,
-    page: 1,
-    per_page: 20,
-    total: jobs.length,
-    total_pages: jobs.length > 0 ? 1 : 0,
-    stats: {
-      open_count: jobs.length,
-      closing_this_week: jobs.filter(
-        (job) => job.days_remaining !== null && job.days_remaining <= 7
-      ).length,
-      last_synced_at: SYNCED_AT,
-    },
-    facets: {
-      track: { core: jobs.length },
-      eligibility: { africa_based: jobs.length },
-      location_type: { africa_remote: jobs.length, africa_onsite: jobs.length },
-      role_type: { "DevOps Engineer": 1, SRE: 1 },
-    },
+    page: overrides.page ?? 1,
+    per_page,
+    total,
+    total_pages,
+    stats,
+    facets,
     source_status: [
       {
         slug: "remotive",

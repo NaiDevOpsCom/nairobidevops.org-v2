@@ -37,7 +37,7 @@ for all security rules.
 - Run `npm --prefix frontend run test:e2e` / `test:a11y` only after Playwright
   browsers are installed; if they are missing, report that instead of claiming
   success.
-- Run backend `make lint typecheck` locally; full `make test` requires MySQL 8
+- Run backend `make -C backend lint typecheck` locally; full `make -C backend test` requires MySQL 8
   (see `backend/docker-compose.test.yml`).
 - Report exact commands and actual outcomes using the
   [verification skill](skills/verification.md).

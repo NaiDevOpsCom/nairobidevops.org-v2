@@ -1,7 +1,7 @@
 # GitHub Copilot instructions
 
 The canonical shared instructions for this repository live in
-[`AGENTS.md`](../AGENTS.md). Read and follow it before proposing changes.
+@../AGENTS.md. Read and follow it before proposing changes.
 
 QA-specific conventions and skills live in [`.qa/`](../.qa/README.md); security
 policy and scanner thresholds live in

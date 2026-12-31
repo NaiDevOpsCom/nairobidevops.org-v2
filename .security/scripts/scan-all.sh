@@ -56,9 +56,13 @@ check_version() {
     MISSING_MANDATORY=1
     return 1
   fi
-  case "$detected" in
-    *"$expected"*) return 0 ;;
-  esac
+  if [ "$detected" != "$expected" ]; then
+    printf 'ERROR: %s %s does not match the CI pin (%s).\n%s\n' \
+      "$label" "$detected" "$expected" "$hint" >&2
+    MISSING_MANDATORY=1
+    return 1
+  fi
+  return 0
   printf 'ERROR: %s %s does not match the CI pin (%s).\n%s\n' \
     "$label" "$detected" "$expected" "$hint" >&2
   MISSING_MANDATORY=1
@@ -83,12 +87,54 @@ detect_osv_version() {
 
 check_tools() {
   local check_only="${1:-0}"
-  local node_ok=1 semgrep_ok=1 gitleaks_ok=1 trivy_ok=1 osv_present=1 osv_ok=1
+  local node_ok=1 npm_ok=1 lockfile_ok=1 semgrep_ok=1 gitleaks_ok=1 trivy_ok=1 osv_present=1 osv_ok=1 backend_ok=1
 
-  if require_command node 'Install Node.js 22 (needed for the frontend scan and SARIF checks).'; then
-    printf 'OK   node %s\n' "$(node --version 2>/dev/null | sed 's/^v//')"
+  # Node.js: CI pins Node 22; engines field allows ^22.22.2 || ^24.15.0 || >=26.0.0
+  if require_command node 'Install Node.js (needed for the frontend scan and SARIF checks).'; then
+    local node_v node_major
+    node_v="$(node --version 2>/dev/null | sed 's/^v//')"
+    node_major="${node_v%%.*}"
+    case "$node_major" in
+      22|24) printf 'OK   node %s\n' "$node_v" ;;
+      *) if [ "$node_major" -ge 26 ] 2>/dev/null; then
+           printf 'OK   node %s\n' "$node_v";
+         else
+           printf 'ERROR: Node.js %s is outside the supported engines range (^22.22.2 || ^24.15.0 || >=26.0.0).\n' "$node_v" >&2;
+           MISSING_MANDATORY=1; node_ok=0;
+         fi ;;
+    esac
   else
     node_ok=0
+  fi
+
+  # npm (bundled with Node)
+  if require_command npm 'npm ships with Node.js. Install Node.js 22 and re-run.'; then
+    printf 'OK   npm %s\n' "$(npm --version 2>/dev/null)"
+  else
+    npm_ok=0
+  fi
+
+  # lockfile-lint 5.1.1 (standalone, never from frontend/node_modules)
+  if require_command lockfile-lint "Install lockfile-lint 5.1.1 from .security/tools/lockfile-lint/ (see .security/LOCAL-TOOLS.md)."; then
+    local lockfile_v
+    lockfile_v="$(lockfile-lint --version 2>/dev/null || true)"
+    if [ "$lockfile_v" != "5.1.1" ]; then
+      printf 'ERROR: lockfile-lint %s does not match the CI pin (5.1.1).\n' "${lockfile_v:-unknown}" >&2
+      MISSING_MANDATORY=1
+      lockfile_ok=0
+    else
+      printf 'OK   lockfile-lint %s\n' "$lockfile_v"
+    fi
+  else
+    lockfile_ok=0
+  fi
+
+  # Backend tools (.venv)
+  if [ -x "$REPO_ROOT/backend/.venv/bin/python" ] && [ -x "$REPO_ROOT/backend/.venv/bin/pip-audit" ] && [ -x "$REPO_ROOT/backend/.venv/bin/bandit" ]; then
+    printf 'OK   backend .venv (python, pip-audit, bandit)\n'
+  else
+    printf 'WARN backend .venv tools not all present; run cd backend && make install (see .security/LOCAL-TOOLS.md).\n'
+    backend_ok=0
   fi
 
   if require_command semgrep "Install Semgrep ${SEMGREP_VERSION} in an isolated environment, e.g.: pipx install semgrep==${SEMGREP_VERSION} (see .security/LOCAL-TOOLS.md)."; then
@@ -150,7 +196,7 @@ check_tools() {
     printf '\nAll mandatory security tools are available with the pinned versions.\n'
     return 0
   fi
-  [ "$node_ok" = 1 ] && [ "$semgrep_ok" = 1 ] && [ "$gitleaks_ok" = 1 ] && [ "$trivy_ok" = 1 ] && [ "$osv_present" = 1 ] && [ "$osv_ok" = 1 ]
+  [ "$node_ok" = 1 ] && [ "$npm_ok" = 1 ] && [ "$lockfile_ok" = 1 ] && [ "$semgrep_ok" = 1 ] && [ "$gitleaks_ok" = 1 ] && [ "$trivy_ok" = 1 ] && [ "$backend_ok" = 1 ] && [ "$osv_present" = 1 ] && [ "$osv_ok" = 1 ]
 }
 
 if [ "${1:-}" = "--check-tools" ]; then

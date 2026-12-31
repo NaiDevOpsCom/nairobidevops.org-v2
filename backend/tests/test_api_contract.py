@@ -73,6 +73,7 @@ def test_success_envelope_contract() -> None:
     assert isinstance(body["total"], int) and body["total"] >= len(body["jobs"])
     assert isinstance(body["total_pages"], int)
     assert cache_control is not None
+    assert "no-store" in cache_control, f"unexpected Cache-Control: {cache_control}"
 
     stats = body["stats"]
     assert {"open_count", "closing_this_week", "last_synced_at"} <= stats.keys()
@@ -108,6 +109,7 @@ def test_job_fields_and_types_match_contract() -> None:
         assert isinstance(job["is_featured"], bool)
         assert isinstance(job["is_affiliate"], bool)
         assert job["experience_level"] in {"junior", "senior", "lead", "unspecified"}
+        assert job["eligibility_evidence"] is None or isinstance(job["eligibility_evidence"], str)
 
 
 def test_pagination_clamps_and_empty_result_has_zero_total_pages() -> None:
@@ -127,6 +129,11 @@ def test_query_is_truncated_at_100_chars_not_rejected() -> None:
     status, body, _ = get_json(f"/api/jobs?q={'a' * 150}")
     assert status == 200
     assert "jobs" in body
+    # A query longer than MAX_Q (100) is truncated, not rejected: the same
+    # results as a 100-char query must be returned.
+    _, truncated, _ = get_json(f"/api/jobs?q={'a' * 100}")
+    assert body["jobs"] == truncated["jobs"]
+    assert body["total"] == truncated["total"]
 
 
 def test_filter_does_not_change_stats_or_facets() -> None:

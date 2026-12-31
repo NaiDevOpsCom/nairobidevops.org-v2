@@ -15,6 +15,9 @@ const fn = new Function("return " + userInput);
 // expect: project-ts-no-document-write
 document.write(userInput);
 
+// expect: project-ts-no-document-write
+document.writeln(userInput);
+
 // expect: project-ts-no-sensitive-web-storage
 localStorage.setItem("auth_token", token);
 

@@ -155,7 +155,7 @@ describe("JobCard urgency", () => {
 describe("JobCard accessibility", () => {
   it("names each Apply link after its own role and warns about the new tab", () => {
     const container = document.createElement("div");
-    container.innerHTML = render({ title: "Senior SRE", company: "Acme Cloud" });
+    container.innerHTML = render({ title: "Senior SRE", company: "Acme Cloud" }); // nosemgrep project-ts-no-inner-html-assignment # test fixture: intentional HTML render for accessibility assertions
 
     const apply = container.querySelector('a[href="/job/out/1"]');
     // Twenty links all called "Apply" are indistinguishable in a screen reader's link list.
@@ -183,7 +183,7 @@ describe("JobCard accessibility", () => {
 
   it("hides the decorative star from assistive technology", () => {
     const container = document.createElement("div");
-    container.innerHTML = render({ is_featured: true });
+    container.innerHTML = render({ is_featured: true }); // nosemgrep project-ts-no-inner-html-assignment # test fixture: intentional HTML render for star visibility assertions
     const star = [...container.querySelectorAll("span")].find((s) => s.textContent === "⭐");
     expect(star?.getAttribute("aria-hidden")).toBe("true");
   });

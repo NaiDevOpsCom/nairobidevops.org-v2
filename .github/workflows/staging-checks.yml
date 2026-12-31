@@ -294,6 +294,12 @@ jobs:
 
           echo "sitemap-status=success" >> "$GITHUB_ENV"
 
+      - name: Build frontend for E2E/a11y
+        if: matrix.check == 'e2e' || matrix.check == 'a11y'
+        run: |
+          echo "🏗️ Building frontend for browser tests..."
+          npm run build:ci
+
       - name: End-to-End Tests (Playwright)
         if: matrix.check == 'e2e'
         run: |

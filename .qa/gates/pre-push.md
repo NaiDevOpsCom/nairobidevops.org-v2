@@ -19,6 +19,9 @@ passed.
 - [ ] `npm --prefix frontend run test:e2e` — Playwright E2E (needs browsers:
       `npx --prefix frontend playwright install chromium`).
 - [ ] `npm --prefix frontend run test:a11y` — axe-core accessibility checks.
+- [ ] Manual keyboard + screen-reader checks: Tab through all interactive controls,
+      verify visible focus rings, dialog/sheet Escape handling, and ARIA state
+      (aria-pressed, aria-expanded, aria-current) on the jobs page and filters.
 - [ ] `npm --prefix frontend run build:ci` — production build succeeds.
 
 ## Backend changes

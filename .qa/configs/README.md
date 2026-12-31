@@ -10,5 +10,8 @@
 | `sbom/generate-backend-sbom.sh` | CycloneDX SBOM for backend dependencies | see script |
 | `zap/README.md` | DAST evaluation and guardrails (no active scan by default) | manual/scheduled only |
 
+> Note: Lighthouse CI config (`lighthouserc.json`), baseline docs, k6 scripts,
+> SBOM scripts, and ZAP docs are referenced here as planned assets. Add them
+> when P4-A3/P5-A1/P5-A2 approvals are granted; until then they do not exist.
 Outputs go to `.qa/reports/` (gitignored). See `../README.md` for layer
 boundaries and `../gates/` for checklists.

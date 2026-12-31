@@ -37,6 +37,7 @@
 
   function saveDecision(value) {
     try {
+      // nosemgrep: project-ts-no-sensitive-web-storage # cookie consent preference, non-sensitive UI state
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ value, at: Date.now() }));
     } catch {
       /* Storage unavailable: the choice applies to this page view only. */

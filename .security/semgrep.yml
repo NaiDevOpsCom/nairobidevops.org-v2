@@ -47,9 +47,6 @@ rules:
       React rendering instead; if static HTML is intentional, sanitize it and
       document an approved exception per .security/SECURITY-POLICY.md.
     pattern: $EL.innerHTML = $VAL
-    paths:
-      exclude:
-        - "frontend/client/src/test/**"
 
   - id: project-ts-no-eval-or-function-constructor
     languages: [typescript, javascript]
@@ -60,6 +57,7 @@ rules:
     pattern-either:
       - pattern: eval(...)
       - pattern: new Function(...)
+      - pattern: Function(...)
 
   - id: project-ts-no-document-write
     languages: [typescript, javascript]
@@ -79,8 +77,15 @@ rules:
       Do not store tokens, credentials or session secrets in localStorage or
       sessionStorage; they are readable by any script on the origin. Prefer
       httpOnly, Secure, SameSite cookies or server-side sessions. If the stored
-      value is genuinely non-sensitive, suppress with `# nosemgrep` plus a
-      reason next to the code, per .security/SECURITY-POLICY.md.
+      value is genuinely non-sensitive (for example UI preferences), suppress
+      with `// nosemgrep <rule-id> # <reason>` or
+      `/* nosemgrep <rule-id> <reason> */` next to the code, per
+      .security/SECURITY-POLICY.md.
     pattern-either:
       - pattern: localStorage.setItem($KEY, $VALUE)
       - pattern: sessionStorage.setItem($KEY, $VALUE)
+      - pattern: window.localStorage.setItem($KEY, $VALUE)
+      - pattern: window.sessionStorage.setItem($KEY, $VALUE)
+    metavariable-regex:
+      metavariable: $KEY
+      regex: (?i).*(token|secret|password|passwd|auth|session|jwt|credential|api[-_]?key).*

@@ -5,7 +5,8 @@ Use this alongside the repository PR template and `docs/quality-gates.md`.
 ## Scope
 
 - [ ] PR targets the right branch (`pre-staging` for normal work; `main` via
-      release flow only).
+      release flow only; `feat/jobpage01` is an active integration branch for
+      the jobs board rewrite).
 - [ ] Title follows Conventional Commits (enforced by PR title lint).
 - [ ] Changes are scoped; unrelated files are untouched.
 
@@ -28,8 +29,10 @@ Use this alongside the repository PR template and `docs/quality-gates.md`.
 
 ## CI evidence
 
-- [ ] Required workflows pass: Project Checks, Backend CI (if backend changed),
-      Security, Quality Gates (Pre-Staging), Hardened Build Verification.
+- [ ] Required workflows pass: Project Checks (`main`/`pre-staging` targets),
+      Backend CI (if backend changed), Security, Quality Gates (Pre-Staging),
+      Hardened Build Verification. For `feat/jobpage01`, Project Checks does
+      not trigger; state target-branch applicability explicitly.
 - [ ] New/changed workflows pass `actionlint`.
 - [ ] Any check not run locally is stated with the reason and CI workflow name.
 
