@@ -230,7 +230,7 @@ class Command(MonitoredCommand):
                 rejected += 1
 
         # --- anomaly detection (breaker) before finalization -------------
-        anomaly = self._detect_anomaly(source, run, fetched, rejected, unexpected_errors)
+        anomaly = self._detect_anomaly(source, run, fetched, rejected, unexpected_errors, accepted)
 
         # complete is true only if every sub-request succeeded AND no anomaly
         # was raised AND no unexpected processing errors occurred.
@@ -277,6 +277,7 @@ class Command(MonitoredCommand):
         fetched: int,
         rejected: int,
         unexpected_errors: int,
+        accepted: int,
     ) -> str | None:
         """Return an anomaly code when a breaker rule trips, else None.
 
@@ -286,8 +287,10 @@ class Command(MonitoredCommand):
           * fetched count below 60% of the median of the last 5 complete runs → count_drop
         """
         # Reject-ratio breaker: only unexpected processing errors count.
-        # Use accepted + unexpected_errors as the records that reached processing.
-        processed_for_ratio = run.accepted + unexpected_errors
+        # Use the locally counted `accepted` (not `run.accepted`, which is still
+        # 0 at detection time) so an unexpected error cannot produce a bogus
+        # 100 % ratio.
+        processed_for_ratio = accepted + unexpected_errors
         if (
             processed_for_ratio > 0
             and (unexpected_errors / processed_for_ratio) > _REJECT_RATIO_ANOMALY_THRESHOLD
