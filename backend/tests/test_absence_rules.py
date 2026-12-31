@@ -125,7 +125,7 @@ def test_complete_run_creates_postings_with_missing_runs_zero() -> None:
 
 @pytest.mark.django_db
 def test_second_complete_run_omitting_a_posting_increments_missing_runs() -> None:
-    _source = make_source(complete_snapshot=True)
+    make_source(complete_snapshot=True)
     # 4 jobs: omitting 1 (25%) stays under the 30% mass-expiry breaker.
     jobs_run1 = [
         _normalized_job("1", "Job One", "Co A"),
@@ -162,7 +162,7 @@ def test_second_complete_run_omitting_a_posting_increments_missing_runs() -> Non
 
 @pytest.mark.django_db
 def test_third_complete_run_omitting_same_posting_sets_gone_at() -> None:
-    _source = make_source(complete_snapshot=True)
+    make_source(complete_snapshot=True)
     jobs_run1 = [
         _normalized_job("1", "Job One", "Co A"),
         _normalized_job("2", "Job Two", "Co B"),
@@ -198,7 +198,7 @@ def test_third_complete_run_omitting_same_posting_sets_gone_at() -> None:
 
 @pytest.mark.django_db
 def test_job_expires_when_all_its_postings_are_gone() -> None:
-    _source = make_source(complete_snapshot=True)
+    make_source(complete_snapshot=True)
     # 4 jobs: omitting job 2 (25%) stays under the 30% mass-expiry breaker.
     jobs_run1 = [
         _normalized_job("1", "Job One", "Co A"),
@@ -239,7 +239,7 @@ def test_job_expires_when_all_its_postings_are_gone() -> None:
 def test_job_stays_active_when_one_posting_still_present() -> None:
     """A job whose posting is still present is not expired while the other
     job's posting is omitted twice."""
-    _source = make_source(complete_snapshot=True)
+    make_source(complete_snapshot=True)
     jobs_run1 = [
         _normalized_job("1", "Job One", "Co A"),
         _normalized_job("2", "Job Two", "Co B"),
@@ -280,7 +280,7 @@ def test_job_stays_active_when_one_posting_still_present() -> None:
 
 @pytest.mark.django_db
 def test_rolling_window_source_does_not_increment_missing_runs() -> None:
-    _source = make_source(complete_snapshot=False)  # RSS-style rolling window
+    make_source(complete_snapshot=False)  # RSS-style rolling window
     jobs_run1 = [_normalized_job("1", "Job One", "Co A")]
     jobs_run2: list[NormalizedJob] = []  # omit the job
 
@@ -304,7 +304,7 @@ def test_rolling_window_source_does_not_increment_missing_runs() -> None:
 def test_non_complete_run_never_changes_missing_runs() -> None:
     """An incomplete run (processing error -> complete=False) never changes
     missing_runs or gone_at, even when postings are omitted."""
-    _source = make_source(complete_snapshot=True)
+    make_source(complete_snapshot=True)
     jobs_run1 = [_normalized_job("1", "Job One", "Co A")]
     with patch(
         "apps.sources.management.commands.sync_source.RemotiveCollector.collect",

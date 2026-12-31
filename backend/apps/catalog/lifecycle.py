@@ -125,8 +125,16 @@ def expire_job(
 
     with transaction.atomic():
         job = Job.objects.select_for_update().get(pk=job.pk)
+        # Recheck the permitted state after acquiring the lock: a concurrent
+        # rejection, archival, or reopening could have moved the row out of
+        # ``active`` since we loaded it.
         if job.status == Job.Status.EXPIRED:
             return None  # concurrent expiry already applied
+        if job.status != Job.Status.ACTIVE:
+            raise ValueError(
+                f"cannot expire job {job.pk} ({job.title!r}): status is {job.status}, "
+                f"expected active"
+            )
         from_status = job.status
         job.status = Job.Status.EXPIRED
         if job.expired_at is None:
