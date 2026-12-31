@@ -1,4 +1,5 @@
-"""Contract tests for docs/jobs-api-contract.md (v0.3).
+"""
+Contract tests for docs/jobs-api-contract.md (v0.3).
 
 These complement tests/test_stub_api.py by asserting the wire contract itself:
 response envelope, Job fields, clamping/validation rules and the tracked redirect
