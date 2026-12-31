@@ -19,6 +19,7 @@ System Design v2.1 section 5, Task Plan v3.1 L8 and L14 (issue #538).
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from pathlib import Path
 from statistics import median
@@ -28,7 +29,7 @@ import yaml
 from django.core.management.base import CommandError, CommandParser
 from django.utils import timezone
 
-from apps.catalog.models import Source, SyncRun
+from apps.catalog.models import Posting, Source, SyncRun
 from apps.common import cachekeys
 from apps.common.monitored import MonitoredCommand
 from apps.ingest.dedupe import DedupeResult, finalize_seen_postings, record_job
@@ -42,21 +43,23 @@ from apps.sources.budget import (
 from apps.sources.collector import CollectionResult, HttpxClient, RemotiveCollector
 from apps.sources.schemas import SourceConfig
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_SOURCES_DIR_NAME = "sources"
 
 # Max length stored on SyncRun.error so a hostile feed cannot bloat the row or
 # leak oversized content into logs/admin.
 _MAX_ERROR_TEXT = 2000
 
-# Reject ratio above which a run is considered anomalous (breaker rule).
-_REJECT_RATIO_ANOMALY_THRESHOLD = 0.20
-
-# Count drop below this fraction of the median of the last 5 complete runs
-# is considered anomalous (breaker rule).
-_COUNT_DROP_ANOMALY_THRESHOLD = 0.60
-
-# Number of previous complete runs used for the count-drop baseline.
-_COUNT_DROP_BASELINE_RUNS = 5
+# Default anomaly-circuit-breaker thresholds (issue #539, L08D). These are the
+# values used when a source's YAML config omits a field; per-source overrides
+# are read from ``backend/sources/<slug>.yml`` via :class:`SourceConfig`.
+DEFAULT_COUNT_DROP_THRESHOLD = 0.60
+DEFAULT_REJECT_RATIO_THRESHOLD = 0.20
+DEFAULT_MASS_EXPIRY_THRESHOLD = 0.30
+DEFAULT_BASELINE_RUNS = 5
+DEFAULT_MIN_MEDIAN_JOBS = 10
+DEFAULT_SMALL_SOURCE_MAX_POSTINGS = 10
 
 
 class Command(MonitoredCommand):  # NOSONAR
@@ -118,7 +121,7 @@ class Command(MonitoredCommand):  # NOSONAR
 
         # --- resolve and validate source --------------------------------
         source = self._resolve_source(slug)
-        source_url = self._load_config_and_url(slug, sources_dir)
+        config, source_url = self._load_config_and_url(slug, sources_dir)
         self._reject_unsupported_kind(source, slug)
 
         # --- create the run (defaults to failed so a crash never looks ok)
@@ -137,7 +140,7 @@ class Command(MonitoredCommand):  # NOSONAR
 
         # --- process records, detect anomaly, finalize, write outcome ---
         now = timezone.now()
-        return self._process_and_finalize(run, source, result, slug, now)
+        return self._process_and_finalize(run, source, result, slug, now, config)
 
     # --- source resolution and validation --------------------------------
 
@@ -151,8 +154,8 @@ class Command(MonitoredCommand):  # NOSONAR
             raise CommandError(f"source {slug!r} is disabled")
         return source
 
-    def _load_config_and_url(self, slug: str, sources_dir: str) -> str:
-        """Load and validate ``backend/sources/<slug>.yml`` and return its URL."""
+    def _load_config_and_url(self, slug: str, sources_dir: str) -> tuple[SourceConfig, str]:
+        """Load and validate ``backend/sources/<slug>.yml`` and return its config and URL."""
         config = self._load_source_config(slug, sources_dir)
         # Reject a config whose declared slug does not match the requested slug,
         # so sync_source can never fetch the wrong endpoint for a source row.
@@ -160,7 +163,7 @@ class Command(MonitoredCommand):  # NOSONAR
             raise CommandError(
                 f"source config slug {config.slug!r} does not match requested slug {slug!r}"
             )
-        return str(config.urls[0])
+        return config, str(config.urls[0])
 
     def _reject_unsupported_kind(self, source: Source, slug: str) -> None:
         """Reject source kinds that sync_source cannot fetch (only api_json)."""
@@ -235,6 +238,7 @@ class Command(MonitoredCommand):  # NOSONAR
         result: CollectionResult,
         slug: str,
         now: datetime,
+        config: SourceConfig,
     ) -> dict[str, Any]:
         """Process each fetched record, detect anomaly, finalize, write outcome."""
         fetched = result.fetched
@@ -244,7 +248,21 @@ class Command(MonitoredCommand):  # NOSONAR
         rejected = result.rejected + processing_rejected
 
         # --- anomaly detection (breaker) before finalization -------------
-        anomaly = self._detect_anomaly(source, run, fetched, rejected, unexpected_errors, accepted)
+        anomaly = self._detect_anomaly(
+            source, run, fetched, rejected, unexpected_errors, accepted, config
+        )
+        if anomaly is not None:
+            # A tripped breaker is an operational warning: the run is held,
+            # nothing expires, and the source shows as degraded.
+            logger.warning(
+                "source anomaly: source=%s run_id=%s anomaly=%s fetched=%d accepted=%d rejected=%d",
+                source.slug,
+                run.run_id,
+                anomaly,
+                fetched,
+                accepted,
+                rejected,
+            )
 
         # complete is true only if every sub-request succeeded AND no anomaly
         # was raised AND no unexpected processing errors occurred.
@@ -370,40 +388,58 @@ class Command(MonitoredCommand):  # NOSONAR
         rejected: int,
         unexpected_errors: int,
         accepted: int,
+        config: SourceConfig,
     ) -> str | None:
         """Return an anomaly code when a breaker rule trips, else None.
 
-        Rules (System Design v2.1 section 5):
-          * unexpected-error ratio above 20% of processed records → reject_ratio
-            (expected malformed-record rejections do not count)
-          * fetched count below 60% of the median of the last 5 complete runs → count_drop
+        Rules (System Design v2.1 section 5, issue #539):
+          * reject_ratio: rejected records above threshold of fetched → REJECT_RATIO.
+          * count_drop: accepted below threshold of the median of the last N
+            complete runs (median must be at least min_median_jobs) → COUNT_DROP.
+            Small sources (fewer than small_source_max_postings active postings)
+            are exempt from the count check.
+          * mass_expiry: the run would mark more than threshold of active
+            postings gone → MASS_EXPIRY. ``run.would_expire`` is populated by
+            L09 expiry logic; until then it is 0 so this rule is forward
+            compatible and does not trip on its own.
         """
-        # Reject-ratio breaker: only unexpected processing errors count.
-        # Use the locally counted `accepted` (not `run.accepted`, which is still
-        # 0 at detection time) so an unexpected error cannot produce a bogus
-        # 100 % ratio.
-        processed_for_ratio = accepted + unexpected_errors
-        if (
-            processed_for_ratio > 0
-            and (unexpected_errors / processed_for_ratio) > _REJECT_RATIO_ANOMALY_THRESHOLD
-        ):
+        # Reject-ratio breaker: rejected records above threshold of fetched.
+        # Use `fetched` (what arrived) so expected malformed-record rejections
+        # count toward the ratio, per the issue spec.
+        if fetched > 0 and (rejected / fetched) > config.anomaly_reject_ratio_threshold:
             return SyncRun.Anomaly.REJECT_RATIO
 
-        # Count-drop breaker: compare against the median of previous complete runs.
-        previous_fetched = list(
-            SyncRun.objects.filter(
-                source=source,
-                status=SyncRun.Status.SUCCESS,
-                complete=True,
+        # Count-drop breaker: compare accepted against the median of previous
+        # complete runs. Small sources are exempt because their counts are
+        # naturally volatile.
+        active_postings = Posting.objects.filter(source=source, gone_at__isnull=True).count()
+        if active_postings >= config.anomaly_small_source_max_postings:
+            previous_accepted = list(
+                SyncRun.objects.filter(
+                    source=source,
+                    status=SyncRun.Status.SUCCESS,
+                    complete=True,
+                )
+                .exclude(pk=run.pk)
+                .order_by("-started_at")[: config.anomaly_count_baseline_runs]
+                .values_list("accepted", flat=True)
             )
-            .exclude(pk=run.pk)
-            .order_by("-started_at")[:_COUNT_DROP_BASELINE_RUNS]
-            .values_list("fetched", flat=True)
-        )
-        if previous_fetched:
-            baseline = median(previous_fetched)
-            if baseline > 0 and fetched < _COUNT_DROP_ANOMALY_THRESHOLD * baseline:
-                return SyncRun.Anomaly.COUNT_DROP
+            if previous_accepted:
+                baseline = median(previous_accepted)
+                if (
+                    baseline >= config.anomaly_count_min_median_jobs
+                    and accepted < config.anomaly_count_drop_threshold * baseline
+                ):
+                    return SyncRun.Anomaly.COUNT_DROP
+
+        # Mass-expiry breaker: the run would mark more than threshold of the
+        # source's active postings gone. Held until L09 populates would_expire.
+        if (
+            active_postings > 0
+            and run.would_expire > 0
+            and (run.would_expire / active_postings) > config.anomaly_mass_expiry_threshold
+        ):
+            return SyncRun.Anomaly.MASS_EXPIRY
 
         return None
 
