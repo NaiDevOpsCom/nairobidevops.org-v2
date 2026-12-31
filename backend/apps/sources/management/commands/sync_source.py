@@ -59,7 +59,7 @@ _COUNT_DROP_ANOMALY_THRESHOLD = 0.60
 _COUNT_DROP_BASELINE_RUNS = 5
 
 
-class Command(MonitoredCommand):  # NOSONAR: MonitoredCommand extends BaseCommand
+class Command(MonitoredCommand):  # NOSONAR
     help = "Run one sync of an HTTP job source and record a SyncRun (L08C)."
     heartbeat_env = "HC_URL_SYNC_SOURCE"
 
@@ -238,16 +238,54 @@ class Command(MonitoredCommand):  # NOSONAR: MonitoredCommand extends BaseComman
     ) -> dict[str, Any]:
         """Process each fetched record, detect anomaly, finalize, write outcome."""
         fetched = result.fetched
+        accepted, processing_rejected, unexpected_errors, anything_changed, seen_posting_ids = (
+            self._process_records(result.jobs, slug, now, source)
+        )
+        rejected = result.rejected + processing_rejected
+
+        # --- anomaly detection (breaker) before finalization -------------
+        anomaly = self._detect_anomaly(source, run, fetched, rejected, unexpected_errors, accepted)
+
+        # complete is true only if every sub-request succeeded AND no anomaly
+        # was raised AND no unexpected processing errors occurred.
+        complete = (unexpected_errors == 0) and (anomaly is None)
+
+        # --- finalize expiry state for clean complete non-anomalous runs ---
+        if complete and seen_posting_ids:
+            finalize_seen_postings(seen_posting_ids)
+
+        self._write_run_outcome(
+            run, source, fetched, accepted, rejected, anomaly, complete, anything_changed
+        )
+
+        outcome = "success" if complete else "partial"
+        return self._details(run, outcome)
+
+    def _process_records(
+        self,
+        jobs: Any,
+        slug: str,
+        now: datetime,
+        source: Source,
+    ) -> tuple[int, int, int, bool, list[int]]:
+        """Process each job through the pipeline and dedupe.
+
+        Returns (accepted, rejected, unexpected_errors, anything_changed, seen_posting_ids).
+        Rejected includes pipeline rejections and unexpected processing errors.
+        """
         accepted = 0
-        rejected = result.rejected
+        rejected = 0
         unexpected_errors = 0
         anything_changed = False
         seen_posting_ids: list[int] = []
 
-        for job in result.jobs:
-            processed = self._process_one(job, slug)
+        for job in jobs:
+            processed, is_unexpected = self._process_one(job, slug)
             if processed is None:
                 # Rejection or unexpected error: counted, batch continues.
+                rejected += 1
+                if is_unexpected:
+                    unexpected_errors += 1
                 continue
             try:
                 dedupe_result: DedupeResult = record_job(
@@ -266,18 +304,20 @@ class Command(MonitoredCommand):  # NOSONAR: MonitoredCommand extends BaseComman
                 unexpected_errors += 1
                 rejected += 1
 
-        # --- anomaly detection (breaker) before finalization -------------
-        anomaly = self._detect_anomaly(source, run, fetched, rejected, unexpected_errors, accepted)
+        return accepted, rejected, unexpected_errors, anything_changed, seen_posting_ids
 
-        # complete is true only if every sub-request succeeded AND no anomaly
-        # was raised AND no unexpected processing errors occurred.
-        complete = (unexpected_errors == 0) and (anomaly is None)
-
-        # --- finalize expiry state for clean complete non-anomalous runs ---
-        if complete and seen_posting_ids:
-            finalize_seen_postings(seen_posting_ids)
-
-        # --- write the run outcome -------------------------------------
+    def _write_run_outcome(
+        self,
+        run: SyncRun,
+        source: Source,
+        fetched: int,
+        accepted: int,
+        rejected: int,
+        anomaly: str | None,
+        complete: bool,
+        anything_changed: bool,
+    ) -> None:
+        """Persist run fields, source health, and cache invalidation."""
         run.fetched = fetched
         run.accepted = accepted
         run.rejected = rejected
@@ -302,22 +342,23 @@ class Command(MonitoredCommand):  # NOSONAR: MonitoredCommand extends BaseComman
         if anything_changed:
             cachekeys.bump_version_on_commit()
 
-        outcome = "success" if complete else "partial"
-        return self._details(run, outcome)
+    def _process_one(self, job: Any, slug: str) -> tuple[ProcessedJob | None, bool]:
+        """Run one record through the pipeline.
 
-    def _process_one(self, job: Any, slug: str) -> ProcessedJob | None:
-        """Run one record through the pipeline; return None on rejection/error."""
+        Returns (processed_job, is_unexpected_error). When processed_job is None,
+        is_unexpected_error distinguishes an unexpected error (True) from an
+        expected rejection (False). Both are counted as rejected by the caller.
+        """
         try:
             processed = process(job, slug)
         except Exception:
             # Defensive: pipeline promises never to raise, but isolate anyway.
-            # Count as an incomplete-run error so the run is not marked complete.
-            return None
+            return None, True  # unexpected pipeline error
         if isinstance(processed, Rejection):
-            return None
+            return None, False  # expected rejection
         if not isinstance(processed, ProcessedJob):
-            return None
-        return processed
+            return None, True  # unexpected non-ProcessedJob
+        return processed, False
 
     # --- anomaly detection ---------------------------------------------
 

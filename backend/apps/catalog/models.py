@@ -134,9 +134,7 @@ class Job(models.Model):
         choices=ExperienceLevel,
         default=ExperienceLevel.UNSPECIFIED,
     )
-    location_type = models.CharField(
-        max_length=30, choices=LocationType, blank=True
-    )  # "" = unknown
+    location_type = models.CharField(max_length=30, choices=LocationType, blank=True)
     location_detail = models.CharField(max_length=200, blank=True)
 
     eligibility = models.CharField(max_length=20, choices=Eligibility, default=Eligibility.UNCLEAR)
@@ -148,9 +146,7 @@ class Job(models.Model):
     salary_min = models.PositiveIntegerField(null=True, blank=True)
     salary_max = models.PositiveIntegerField(null=True, blank=True)
     salary_currency = models.CharField(max_length=3, blank=True)
-    salary_period = models.CharField(
-        max_length=10, choices=SalaryPeriod, blank=True
-    )  # "" = unknown
+    salary_period = models.CharField(max_length=10, choices=SalaryPeriod, blank=True)
     tags = models.JSONField(default=list, blank=True)
 
     status = models.CharField(max_length=20, choices=Status, default=Status.PENDING_REVIEW)
