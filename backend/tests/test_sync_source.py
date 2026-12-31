@@ -321,14 +321,14 @@ def test_config_slug_mismatch_raises_command_error() -> None:
 
 
 def test_unsupported_source_kind_raises_command_error() -> None:
-    """Non-API_JSON sources are rejected before a run is created."""
+    """Non-API_JSON and non-RSS sources are rejected before a run is created."""
     Source.objects.create(
         slug="wwr",
         name="WWR",
-        kind=Source.Kind.RSS,
+        kind=Source.Kind.GREENHOUSE,
         daily_fetch_limit=4,
     )
-    # Provide an RSS config so the source row is found before the kind check.
+    # Provide a greenhouse config so the source row is found before the kind check.
     with tempfile.TemporaryDirectory() as tmpdir:
         config_path = Path(tmpdir) / "wwr.yml"
         config_path.write_text(
@@ -336,7 +336,7 @@ def test_unsupported_source_kind_raises_command_error() -> None:
                 {
                     "slug": "wwr",
                     "name": "WWR",
-                    "kind": "rss",
+                    "kind": "greenhouse",
                     "schedule": "0 6 * * *",
                     "daily_fetch_limit": 4,
                     "freshness_limit_hours": 7,

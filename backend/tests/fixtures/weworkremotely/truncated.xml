@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>We Work Remotely - Remote Jobs</title>
+    <link>https://weworkremotely.com/</link>
+    <description>We Work Remotely - Remote Jobs</description>
+    <item>
+      <title>Senior DevOps Engineer</title>
+      <link>https://weworkremotely.com/jobs/12345-senior-devops-engineer</link>
+      <description>&lt;p&gt;We are looking for a Senior DevOps Engineer.&lt;/p&gt;</description>
+      <pubDate>Mon, 28 Dec 2026 12:00:00 GMT</pubDate>
+      <guid>12345</guid>
+      <dc:creator>Acme Corp</dc:creator>
+    </item>
+    <item>
+      <title>Platform Engineer</title>
+      <link>https://weworkremotely.com/jobs/12346-platform-engineer</link>
+      <description>&lt;p&gt;Join our team as a Platform Engineer.&lt;/p&gt;</description>
+      <pubDate>Tue, 29 Dec 2026 08:30:00 GMT</pubDate>
+      <guid>12346</guid>
+      <dc:creator>Globex Corporation</dc:creator>
+    </item>
+    <item>
+      <title>Incomplete Job</title>
+      <link>not-a-valid-url</link>
+    </item>
+  </channel>
+</rss>
