@@ -662,6 +662,7 @@ ALLOWED = {
     "apps/common/netsafe.py",
     "apps/common/heartbeat.py",
     "apps/sources/collector.py",
+    "apps/sources/rss_collector.py",
 }
 
 

@@ -43,6 +43,7 @@ from apps.sources.budget import (
     record_skip,
 )
 from apps.sources.collector import CollectionResult, HttpxClient, RemotiveCollector
+from apps.sources.rss_collector import RssCollector
 from apps.sources.schemas import (
     SourceConfig,
 )
@@ -123,7 +124,7 @@ class Command(MonitoredCommand):  # NOSONAR
 
         # --- fetch (collector consumes the fetch budget internally) -----
         try:
-            result = self._collect(run, slug, source_url, manual)
+            result = self._collect(run, slug, source_url, manual, source.kind)
         except BudgetExhaustedError:
             return self._handle_budget_exhausted(run, source)
         except RunOutsideBudgetDayError:
@@ -160,11 +161,11 @@ class Command(MonitoredCommand):  # NOSONAR
         return config, str(config.urls[0])
 
     def _reject_unsupported_kind(self, source: Source, slug: str) -> None:
-        """Reject source kinds that sync_source cannot fetch (only api_json)."""
-        if source.kind != Source.Kind.API_JSON:
+        """Reject source kinds that sync_source cannot fetch (api_json and rss)."""
+        if source.kind not in (Source.Kind.API_JSON, Source.Kind.RSS):
             raise CommandError(
                 f"source {slug!r} kind {source.kind!r} is not supported by sync_source "
-                f"(only api_json is supported)"
+                f"(only api_json and rss are supported)"
             )
 
     # --- run lifecycle --------------------------------------------------
@@ -179,16 +180,28 @@ class Command(MonitoredCommand):  # NOSONAR
         slug: str,
         source_url: str,
         manual: bool,
+        kind: str,
     ) -> CollectionResult:
-        """Fetch via the collector; the collector consumes the fetch budget."""
-        collector = RemotiveCollector(
+        """Fetch via the collector; the collector consumes the fetch budget.
+
+        Dispatches to :class:`RssCollector` for RSS sources and
+        :class:`RemotiveCollector` for API_JSON sources.
+        """
+        if kind == Source.Kind.RSS:
+            return RssCollector(
+                source_slug=slug,
+                source_url=source_url,
+                run=run,
+                http_client=HttpxClient(),
+                is_manual=manual,
+            ).collect()
+        return RemotiveCollector(
             source_slug=slug,
             source_url=source_url,
             run=run,
             http_client=HttpxClient(),
             is_manual=manual,
-        )
-        return collector.collect()
+        ).collect()
 
     def _handle_budget_exhausted(self, run: SyncRun, source: Source) -> dict[str, Any]:
         """Persist a skipped_budget or partial outcome when the fetch budget is spent."""
