@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import contextlib
 import json
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import pytest
+import yaml
 from django.core.management import call_command
+from django.core.management.base import CommandError
 
 from apps.catalog.models import Source, SyncRun
 from apps.ingest.dedupe import DedupeResult, record_job
@@ -163,6 +166,30 @@ def test_idempotent_re_run_creates_no_duplicates() -> None:
     assert runs.filter(status=SyncRun.Status.SUCCESS).count() == 2
 
 
+def test_idempotent_re_run_advances_last_seen_at() -> None:
+    """A re-sighting must advance posting.last_seen_at (P2 requirement)."""
+    make_source()
+    body = load_fixture("live.json")
+    client = FakeHttpClient([HttpResponse(200, body)])
+
+    with patch("apps.sources.management.commands.sync_source.HttpxClient", return_value=client):
+        run_command("remotive")
+
+    from apps.catalog.models import Posting
+
+    posting = Posting.objects.first()
+    assert posting is not None
+    first_seen_at = posting.last_seen_at
+
+    # Second run re-sights the same postings.
+    client2 = FakeHttpClient([HttpResponse(200, body)])
+    with patch("apps.sources.management.commands.sync_source.HttpxClient", return_value=client2):
+        run_command("remotive")
+
+    posting.refresh_from_db()
+    assert posting.last_seen_at > first_seen_at
+
+
 # ── partial failure ─────────────────────────────────────────────────────
 
 
@@ -208,16 +235,15 @@ def test_unexpected_dedupe_error_marks_run_partial_but_batch_continues() -> None
 
 def test_unknown_source_raises_command_error() -> None:
     cmd = Command()
-    with pytest.raises(Exception) as exc_info:
+    with pytest.raises(CommandError) as exc_info:
         cmd.run(slug="does-not-exist")
-    # CommandError raised inside run() propagates when calling run() directly.
     assert "unknown source slug" in str(exc_info.value)
 
 
 def test_disabled_source_raises_command_error() -> None:
     make_source(slug="disabled", enabled=False)
     cmd = Command()
-    with pytest.raises(Exception) as exc_info:
+    with pytest.raises(CommandError) as exc_info:
         cmd.run(slug="disabled")
     assert "is disabled" in str(exc_info.value)
 
@@ -230,9 +256,73 @@ def test_no_source_config_raises_command_error() -> None:
         daily_fetch_limit=4,
     )
     cmd = Command()
-    with pytest.raises(Exception) as exc_info:
+    with pytest.raises(CommandError) as exc_info:
         cmd.run(slug="ghost")
     assert "no source config found" in str(exc_info.value)
+
+
+def test_config_slug_mismatch_raises_command_error() -> None:
+    """A config whose declared slug differs from the requested slug is rejected."""
+    Source.objects.create(
+        slug="remotive",
+        name="Remotive",
+        kind=Source.Kind.API_JSON,
+        daily_fetch_limit=4,
+    )
+    # Write a config file whose slug is different from the requested slug.
+    with tempfile.TemporaryDirectory() as tmpdir:
+        config_path = Path(tmpdir) / "remotive.yml"
+        config_path.write_text(
+            yaml.safe_dump(
+                {
+                    "slug": "other-slug",
+                    "name": "Other",
+                    "kind": "api_json",
+                    "schedule": "0 8 * * *",
+                    "daily_fetch_limit": 4,
+                    "freshness_limit_hours": 7,
+                    "urls": ["https://example.com/api/remote-jobs"],
+                    "response_key": "jobs",
+                }
+            ),
+            encoding="utf-8",
+        )
+        cmd = Command()
+        with pytest.raises(CommandError) as exc_info:
+            cmd.run(slug="remotive", sources_dir=tmpdir)
+    assert "does not match requested slug" in str(exc_info.value)
+
+
+def test_unsupported_source_kind_raises_command_error() -> None:
+    """Non-API_JSON sources are rejected before a run is created."""
+    Source.objects.create(
+        slug="wwr",
+        name="WWR",
+        kind=Source.Kind.RSS,
+        daily_fetch_limit=4,
+    )
+    # Provide an RSS config so the source row is found before the kind check.
+    with tempfile.TemporaryDirectory() as tmpdir:
+        config_path = Path(tmpdir) / "wwr.yml"
+        config_path.write_text(
+            yaml.safe_dump(
+                {
+                    "slug": "wwr",
+                    "name": "WWR",
+                    "kind": "rss",
+                    "schedule": "0 6 * * *",
+                    "daily_fetch_limit": 4,
+                    "freshness_limit_hours": 7,
+                    "urls": ["https://example.com/rss"],
+                    "complete_snapshot": False,
+                }
+            ),
+            encoding="utf-8",
+        )
+        cmd = Command()
+        with pytest.raises(CommandError) as exc_info:
+            cmd.run(slug="wwr", sources_dir=tmpdir)
+    assert "is not supported by sync_source" in str(exc_info.value)
 
 
 # ── budget exhaustion ───────────────────────────────────────────────────
@@ -274,14 +364,90 @@ def test_accept_anomaly_marks_run() -> None:
 
     run.refresh_from_db()
     assert run.accepted_by == "sync_source"
+    assert run.complete is False  # anomalous run stays incomplete
     assert result["outcome"] == "anomaly_accepted"
     assert result["run_id"] == run.run_id
     assert result["accepted_by"] == "sync_source"
 
 
+def test_accept_anomaly_is_idempotent() -> None:
+    """A second acceptance changes nothing and complete stays false."""
+    source = make_source()
+    run = SyncRun.objects.create(
+        source=source,
+        status=SyncRun.Status.PARTIAL,
+        complete=False,
+        anomaly=SyncRun.Anomaly.REJECT_RATIO,
+    )
+
+    # First acceptance.
+    result1 = run_command("remotive", accept_anomaly=run.run_id, operator="alice")
+    run.refresh_from_db()
+    assert result1["outcome"] == "anomaly_accepted"
+    assert run.accepted_by == "alice"
+    assert run.complete is False
+
+    # Second acceptance: idempotent, no state change.
+    result2 = run_command("remotive", accept_anomaly=run.run_id, operator="bob")
+    run.refresh_from_db()
+    assert result2["outcome"] == "anomaly_already_accepted"
+    assert run.accepted_by == "alice"  # unchanged by second acceptance
+    assert run.complete is False
+
+
+def test_accept_anomaly_requires_operator_identity() -> None:
+    """accepted_by records the operator, not a fixed string."""
+    source = make_source()
+    run = SyncRun.objects.create(
+        source=source,
+        status=SyncRun.Status.PARTIAL,
+        complete=False,
+        anomaly=SyncRun.Anomaly.COUNT_DROP,
+    )
+
+    result = run_command("remotive", accept_anomaly=run.run_id, operator="deploy-bot")
+
+    run.refresh_from_db()
+    assert run.accepted_by == "deploy-bot"
+    assert result["accepted_by"] == "deploy-bot"
+
+
+def test_accept_anomaly_rejects_non_anomalous_run() -> None:
+    source = make_source()
+    run = SyncRun.objects.create(
+        source=source,
+        status=SyncRun.Status.SUCCESS,
+        complete=True,
+        anomaly="",
+    )
+
+    cmd = Command()
+    with pytest.raises(CommandError) as exc_info:
+        cmd.run(slug="remotive", accept_anomaly=run.run_id)
+    assert "is not anomalous" in str(exc_info.value)
+
+
+def test_accept_anomaly_scoped_to_source() -> None:
+    """The run lookup is scoped to the supplied source slug."""
+    make_source(slug="remotive")
+    make_source(slug="other")
+    run_a = SyncRun.objects.create(
+        source=Source.objects.get(slug="remotive"),
+        status=SyncRun.Status.PARTIAL,
+        complete=False,
+        anomaly=SyncRun.Anomaly.COUNT_DROP,
+    )
+
+    # Looking up run_a's id under a different source slug must fail.
+    cmd = Command()
+    with pytest.raises(CommandError) as exc_info:
+        cmd.run(slug="other", accept_anomaly=run_a.run_id)
+    assert "unknown run id" in str(exc_info.value)
+
+
 def test_accept_anomaly_unknown_run_raises() -> None:
     cmd = Command()
-    with pytest.raises(Exception) as exc_info:
+    with pytest.raises(CommandError) as exc_info:
         cmd.run(slug="remotive", accept_anomaly="00000000000000000000000000000000")
     assert "unknown run id" in str(exc_info.value)
 

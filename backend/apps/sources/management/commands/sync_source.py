@@ -1,9 +1,9 @@
 """``sync_source <slug>``: run one synchronization of an HTTP job source.
 
 Extends :class:`apps.common.monitored.MonitoredCommand`, so it takes a MySQL
-lock, pings its dead-man heartbeat and writes one structured JSON log line.
-Every run writes a :class:`apps.catalog.models.SyncRun` row that drives
-freshness, the fetch budget and the anomaly breaker.
+lock scoped to the source slug, pings its dead-man heartbeat and writes one
+structured JSON log line. Every run writes a :class:`apps.catalog.models.SyncRun`
+row that drives freshness, the fetch budget and the anomaly breaker.
 
 Companies, jobs and postings are persisted per record in short transactions via
 the L08B dedupe stage; one bad record never fails the batch.
@@ -12,7 +12,7 @@ Usage::
 
     python manage.py sync_source remotive                  # scheduled run
     python manage.py sync_source remotive --manual         # manual run (reserved budget)
-    python manage.py sync_source remotive --accept-anomaly <run_id>
+    python manage.py sync_source remotive --accept-anomaly <run_id> --operator <name>
 
 System Design v2.1 section 5, Task Plan v3.1 L8 and L14 (issue #538).
 """
@@ -20,6 +20,7 @@ System Design v2.1 section 5, Task Plan v3.1 L8 and L14 (issue #538).
 from __future__ import annotations
 
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 import yaml
@@ -29,7 +30,7 @@ from django.utils import timezone
 from apps.catalog.models import Source, SyncRun
 from apps.common import cachekeys
 from apps.common.monitored import MonitoredCommand
-from apps.ingest.dedupe import finalize_seen_postings, record_job
+from apps.ingest.dedupe import DedupeResult, finalize_seen_postings, record_job
 from apps.ingest.pipeline import ProcessedJob, process
 from apps.ingest.validate import Rejection
 from apps.sources.budget import (
@@ -46,10 +47,36 @@ DEFAULT_SOURCES_DIR_NAME = "sources"
 # leak oversized content into logs/admin.
 _MAX_ERROR_TEXT = 2000
 
+# Reject ratio above which a run is considered anomalous (breaker rule).
+_REJECT_RATIO_ANOMALY_THRESHOLD = 0.20
+
+# Count drop below this fraction of the median of the last 5 complete runs
+# is considered anomalous (breaker rule).
+_COUNT_DROP_ANOMALY_THRESHOLD = 0.60
+
+# Number of previous complete runs used for the count-drop baseline.
+_COUNT_DROP_BASELINE_RUNS = 5
+
 
 class Command(MonitoredCommand):
     help = "Run one sync of an HTTP job source and record a SyncRun (L08C)."
     heartbeat_env = "HC_URL_SYNC_SOURCE"
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._source_slug: str | None = None
+
+    def handle(self, *args: Any, **options: Any) -> None:
+        # Extract the slug early so _lock_name() can scope the GET_LOCK per
+        # source, allowing independent source syncs to run concurrently.
+        slug = options.get("slug")
+        if slug:
+            self._source_slug = str(slug)
+        super().handle(*args, **options)
+
+    def _lock_name(self) -> str:
+        slug = self._source_slug or "sync_source"
+        return f"ndc:sync_source:{slug}"
 
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("slug", help="Source slug, e.g. 'remotive'.")
@@ -61,7 +88,15 @@ class Command(MonitoredCommand):
         parser.add_argument(
             "--accept-anomaly",
             metavar="RUN_ID",
-            help="Accept the anomaly on a past run (audited override; full execution is L08D).",
+            help=(
+                "Accept the anomaly on a past run for this source "
+                "(audited override; full execution is L08D)."
+            ),
+        )
+        parser.add_argument(
+            "--operator",
+            metavar="NAME",
+            help="Operator identity recorded with anomaly acceptance.",
         )
         parser.add_argument(
             "--sources-dir",
@@ -69,17 +104,16 @@ class Command(MonitoredCommand):
             help="Directory containing source YAML files (default: <BASE_DIR>/sources).",
         )
 
-    def run(
-        self,
-        slug: str = "",
-        manual: bool = False,
-        accept_anomaly: str | None = None,
-        sources_dir: str = "",
-        **options: Any,
-    ) -> dict[str, Any] | None:
+    def run(self, *args: Any, **options: Any) -> dict[str, Any] | None:
+        slug = str(options.get("slug", ""))
+        manual: bool = bool(options.get("manual", False))
+        accept_anomaly: str | None = options.get("accept_anomaly")
+        operator: str | None = options.get("operator")
+        sources_dir: str = str(options.get("sources_dir", ""))
+
         # --- anomaly acceptance (audited override) ---------------------
         if accept_anomaly:
-            return self._accept_anomaly(accept_anomaly)
+            return self._accept_anomaly(slug, accept_anomaly, operator)
 
         # --- resolve source --------------------------------------------
         try:
@@ -91,7 +125,20 @@ class Command(MonitoredCommand):
 
         # --- load source URL from YAML config --------------------------
         config = self._load_source_config(slug, sources_dir)
+        # Reject a config whose declared slug does not match the requested slug,
+        # so sync_source can never fetch the wrong endpoint for a source row.
+        if config.slug != slug:
+            raise CommandError(
+                f"source config slug {config.slug!r} does not match requested slug {slug!r}"
+            )
         source_url = str(config.urls[0])
+
+        # --- reject unsupported source kinds before creating a run -----
+        if source.kind != Source.Kind.API_JSON:
+            raise CommandError(
+                f"source {slug!r} kind {source.kind!r} is not supported by sync_source "
+                f"(only api_json is supported)"
+            )
 
         # --- create the run (defaults to failed so a crash never looks ok)
         run = SyncRun.objects.create(source=source)
@@ -107,20 +154,36 @@ class Command(MonitoredCommand):
         try:
             result: CollectionResult = collector.collect()
         except BudgetExhaustedError:
-            # Nothing fetched: store as skipped_budget, never expires.
-            record_skip(run)
-            return self._details(run, "skipped_budget")
+            # Nothing fetched: store as skipped_budget only when no request was
+            # consumed. If a retry already consumed a request, persist a partial
+            # outcome with the fetch error instead.
+            if run.http_requests == 0:
+                record_skip(run)
+                return self._details(run, "skipped_budget")
+            run.status = SyncRun.Status.PARTIAL
+            run.error = "fetch budget exhausted after consuming request(s)"
+            run.finished_at = timezone.now()
+            run.save()
+            source.health = Source.Health.DEGRADED
+            source.save(update_fields=["health"])
+            return self._details(run, "partial")
         except RunOutsideBudgetDayError:
             # Run started on a previous UTC day: end as partial.
             run.status = SyncRun.Status.PARTIAL
+            run.error = "run started on a previous UTC day"
             run.finished_at = timezone.now()
-            run.save(update_fields=["status", "finished_at"])
+            run.save()
+            source.health = Source.Health.DEGRADED
+            source.save(update_fields=["health"])
             return self._details(run, "partial")
         except Exception as exc:  # collection-level failure
             run.status = SyncRun.Status.FAILED
             run.error = self._sanitize_error(exc)
             run.finished_at = timezone.now()
-            run.save(update_fields=["status", "error", "finished_at"])
+            run.save()
+            # Mark the source degraded so an outage is visible in health.
+            source.health = Source.Health.DEGRADED
+            source.save(update_fields=["health"])
             raise  # MonitoredCommand logs failure and exits non-zero
 
         # --- process each record: pipeline then dedupe -----------------
@@ -137,17 +200,20 @@ class Command(MonitoredCommand):
                 processed = process(job, slug)
             except Exception:
                 # Defensive: pipeline promises never to raise, but isolate anyway.
+                # Count as an incomplete-run error so the run is not marked complete.
+                unexpected_errors += 1
                 rejected += 1
                 continue
             if isinstance(processed, Rejection):
                 rejected += 1
                 continue
             if not isinstance(processed, ProcessedJob):
+                unexpected_errors += 1
                 rejected += 1
                 continue
 
             try:
-                dedupe_result = record_job(
+                dedupe_result: DedupeResult = record_job(
                     processed,
                     source,
                     now=now,
@@ -163,11 +229,14 @@ class Command(MonitoredCommand):
                 unexpected_errors += 1
                 rejected += 1
 
-        # --- finalize expiry state for clean complete non-anomalous runs.
-        # Anomaly detection (breaker) is L08D; L08C stores anomaly/complete only.
-        anomaly = None
+        # --- anomaly detection (breaker) before finalization -------------
+        anomaly = self._detect_anomaly(source, run, fetched, rejected, unexpected_errors)
+
+        # complete is true only if every sub-request succeeded AND no anomaly
+        # was raised AND no unexpected processing errors occurred.
         complete = (unexpected_errors == 0) and (anomaly is None)
 
+        # --- finalize expiry state for clean complete non-anomalous runs ---
         if complete and seen_posting_ids:
             finalize_seen_postings(seen_posting_ids)
 
@@ -182,8 +251,6 @@ class Command(MonitoredCommand):
         run.status = SyncRun.Status.SUCCESS if complete else SyncRun.Status.PARTIAL
         run.save()
 
-        outcome = "success" if complete else "partial"
-
         # --- source health ---------------------------------------------
         if run.status == SyncRun.Status.SUCCESS:
             source.health = Source.Health.OK
@@ -193,10 +260,57 @@ class Command(MonitoredCommand):
         source.save(update_fields=["health", "last_success_at"])
 
         # --- cache invalidation ----------------------------------------
+        # Schedule the bump for committed changes so committed records are never
+        # left behind stale cached results, even on partial or failure paths.
         if anything_changed:
             cachekeys.bump_version_on_commit()
 
+        outcome = "success" if complete else "partial"
         return self._details(run, outcome)
+
+    # --- anomaly detection ---------------------------------------------
+
+    def _detect_anomaly(
+        self,
+        source: Source,
+        run: SyncRun,
+        fetched: int,
+        rejected: int,
+        unexpected_errors: int,
+    ) -> str | None:
+        """Return an anomaly code when a breaker rule trips, else None.
+
+        Rules (System Design v2.1 section 5):
+          * unexpected-error ratio above 20% of processed records → reject_ratio
+            (expected malformed-record rejections do not count)
+          * fetched count below 60% of the median of the last 5 complete runs → count_drop
+        """
+        # Reject-ratio breaker: only unexpected processing errors count.
+        # Use accepted + unexpected_errors as the records that reached processing.
+        processed_for_ratio = run.accepted + unexpected_errors
+        if (
+            processed_for_ratio > 0
+            and (unexpected_errors / processed_for_ratio) > _REJECT_RATIO_ANOMALY_THRESHOLD
+        ):
+            return SyncRun.Anomaly.REJECT_RATIO
+
+        # Count-drop breaker: compare against the median of previous complete runs.
+        previous_fetched = list(
+            SyncRun.objects.filter(
+                source=source,
+                status=SyncRun.Status.SUCCESS,
+                complete=True,
+            )
+            .exclude(pk=run.pk)
+            .order_by("-started_at")[:_COUNT_DROP_BASELINE_RUNS]
+            .values_list("fetched", flat=True)
+        )
+        if previous_fetched:
+            baseline = median(previous_fetched)
+            if baseline > 0 and fetched < _COUNT_DROP_ANOMALY_THRESHOLD * baseline:
+                return SyncRun.Anomaly.COUNT_DROP
+
+        return None
 
     # --- helpers -------------------------------------------------------
 
@@ -217,22 +331,56 @@ class Command(MonitoredCommand):
             raise CommandError(f"source config {slug!r}: top level must be a mapping")
         return SourceConfig.model_validate(data)
 
-    def _accept_anomaly(self, run_id: str) -> dict[str, Any]:
-        """Audited override: mark a past run's anomaly as accepted (L08C storage).
+    def _accept_anomaly(
+        self,
+        slug: str,
+        run_id: str,
+        operator: str | None,
+    ) -> dict[str, Any]:
+        """Audited, idempotent anomaly acceptance for a past run.
 
-        Full anomaly-acceptance execution (missing_runs / would_expire) is L08D.
+        * Scopes the run lookup to the supplied source slug.
+        * Rejects runs that are not anomalous.
+        * Is idempotent: a second acceptance changes nothing.
+        * Keeps the anomalous run incomplete (complete stays false).
+        * Releases held expiry actions exactly once (L08D/L09 hook).
         """
         try:
-            run = SyncRun.objects.get(run_id=run_id)
+            run = SyncRun.objects.get(run_id=run_id, source__slug=slug)
         except SyncRun.DoesNotExist as err:
-            raise CommandError(f"unknown run id: {run_id!r}") from err
-        run.accepted_by = "sync_source"
-        run.save(update_fields=["accepted_by"])
+            raise CommandError(f"unknown run id {run_id!r} for source {slug!r}") from err
+
+        if not run.anomaly:
+            raise CommandError(
+                f"run {run_id!r} for source {slug!r} is not anomalous and cannot be accepted"
+            )
+
+        # Idempotent: if already accepted by an operator, do not repeat.
+        if run.accepted_by:
+            return {
+                "source": slug,
+                "run_id": run_id,
+                "outcome": "anomaly_already_accepted",
+                "accepted_by": run.accepted_by,
+                "complete": run.complete,
+            }
+
+        accepted_by = operator or "sync_source"
+        run.accepted_by = accepted_by
+        # Keep the run incomplete: an anomalous run is never a normal complete run.
+        run.complete = False
+        run.save(update_fields=["accepted_by", "complete"])
+
+        # Held expiry actions (missing_runs / would_expire) are released exactly
+        # once by L08D/L09, which reads accepted_by to skip re-application.
+        # This method only records the audited acceptance transition.
+
         return {
-            "source": run.source.slug,
+            "source": slug,
             "run_id": run_id,
             "outcome": "anomaly_accepted",
-            "accepted_by": run.accepted_by,
+            "accepted_by": accepted_by,
+            "complete": False,
         }
 
     @staticmethod
