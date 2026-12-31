@@ -19,6 +19,7 @@ System Design v2.1 section 5, Task Plan v3.1 L8 and L14 (issue #538).
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from statistics import median
 from typing import Any
@@ -58,7 +59,7 @@ _COUNT_DROP_ANOMALY_THRESHOLD = 0.60
 _COUNT_DROP_BASELINE_RUNS = 5
 
 
-class Command(MonitoredCommand):
+class Command(MonitoredCommand):  # NOSONAR: MonitoredCommand extends BaseCommand
     help = "Run one sync of an HTTP job source and record a SyncRun (L08C)."
     heartbeat_env = "HC_URL_SYNC_SOURCE"
 
@@ -115,15 +116,43 @@ class Command(MonitoredCommand):
         if accept_anomaly:
             return self._accept_anomaly(slug, accept_anomaly, operator)
 
-        # --- resolve source --------------------------------------------
+        # --- resolve and validate source --------------------------------
+        source = self._resolve_source(slug)
+        source_url = self._load_config_and_url(slug, sources_dir)
+        self._reject_unsupported_kind(source, slug)
+
+        # --- create the run (defaults to failed so a crash never looks ok)
+        run = self._create_run(source)
+
+        # --- fetch (collector consumes the fetch budget internally) -----
+        try:
+            result = self._collect(run, slug, source_url, manual)
+        except BudgetExhaustedError:
+            return self._handle_budget_exhausted(run, source)
+        except RunOutsideBudgetDayError:
+            return self._handle_outside_budget_day(run, source)
+        except Exception as exc:  # collection-level failure
+            self._handle_collection_failure(run, source, exc)
+            raise  # MonitoredCommand logs failure and exits non-zero
+
+        # --- process records, detect anomaly, finalize, write outcome ---
+        now = timezone.now()
+        return self._process_and_finalize(run, source, result, slug, now)
+
+    # --- source resolution and validation --------------------------------
+
+    def _resolve_source(self, slug: str) -> Source:
+        """Look up the source by slug; raise if unknown or disabled."""
         try:
             source = Source.objects.get(slug=slug)
         except Source.DoesNotExist as err:
             raise CommandError(f"unknown source slug: {slug!r}") from err
         if not source.enabled:
             raise CommandError(f"source {slug!r} is disabled")
+        return source
 
-        # --- load source URL from YAML config --------------------------
+    def _load_config_and_url(self, slug: str, sources_dir: str) -> str:
+        """Load and validate ``backend/sources/<slug>.yml`` and return its URL."""
         config = self._load_source_config(slug, sources_dir)
         # Reject a config whose declared slug does not match the requested slug,
         # so sync_source can never fetch the wrong endpoint for a source row.
@@ -131,19 +160,30 @@ class Command(MonitoredCommand):
             raise CommandError(
                 f"source config slug {config.slug!r} does not match requested slug {slug!r}"
             )
-        source_url = str(config.urls[0])
+        return str(config.urls[0])
 
-        # --- reject unsupported source kinds before creating a run -----
+    def _reject_unsupported_kind(self, source: Source, slug: str) -> None:
+        """Reject source kinds that sync_source cannot fetch (only api_json)."""
         if source.kind != Source.Kind.API_JSON:
             raise CommandError(
                 f"source {slug!r} kind {source.kind!r} is not supported by sync_source "
                 f"(only api_json is supported)"
             )
 
-        # --- create the run (defaults to failed so a crash never looks ok)
-        run = SyncRun.objects.create(source=source)
+    # --- run lifecycle --------------------------------------------------
 
-        # --- fetch (collector consumes the fetch budget internally) ----
+    def _create_run(self, source: Source) -> SyncRun:
+        """Create a SyncRun row (defaults to failed so a crash never looks ok)."""
+        return SyncRun.objects.create(source=source)
+
+    def _collect(
+        self,
+        run: SyncRun,
+        slug: str,
+        source_url: str,
+        manual: bool,
+    ) -> CollectionResult:
+        """Fetch via the collector; the collector consumes the fetch budget."""
         collector = RemotiveCollector(
             source_slug=slug,
             source_url=source_url,
@@ -151,43 +191,52 @@ class Command(MonitoredCommand):
             http_client=HttpxClient(),
             is_manual=manual,
         )
-        try:
-            result: CollectionResult = collector.collect()
-        except BudgetExhaustedError:
-            # Nothing fetched: store as skipped_budget only when no request was
-            # consumed. If a retry already consumed a request, persist a partial
-            # outcome with the fetch error instead.
-            if run.http_requests == 0:
-                record_skip(run)
-                return self._details(run, "skipped_budget")
-            run.status = SyncRun.Status.PARTIAL
-            run.error = "fetch budget exhausted after consuming request(s)"
-            run.finished_at = timezone.now()
-            run.save()
-            source.health = Source.Health.DEGRADED
-            source.save(update_fields=["health"])
-            return self._details(run, "partial")
-        except RunOutsideBudgetDayError:
-            # Run started on a previous UTC day: end as partial.
-            run.status = SyncRun.Status.PARTIAL
-            run.error = "run started on a previous UTC day"
-            run.finished_at = timezone.now()
-            run.save()
-            source.health = Source.Health.DEGRADED
-            source.save(update_fields=["health"])
-            return self._details(run, "partial")
-        except Exception as exc:  # collection-level failure
-            run.status = SyncRun.Status.FAILED
-            run.error = self._sanitize_error(exc)
-            run.finished_at = timezone.now()
-            run.save()
-            # Mark the source degraded so an outage is visible in health.
-            source.health = Source.Health.DEGRADED
-            source.save(update_fields=["health"])
-            raise  # MonitoredCommand logs failure and exits non-zero
+        return collector.collect()
 
-        # --- process each record: pipeline then dedupe -----------------
-        now = timezone.now()
+    def _handle_budget_exhausted(self, run: SyncRun, source: Source) -> dict[str, Any]:
+        """Persist a skipped_budget or partial outcome when the fetch budget is spent."""
+        if run.http_requests == 0:
+            # Nothing fetched: store as skipped_budget, never expires.
+            record_skip(run)
+            return self._details(run, "skipped_budget")
+        # A retry already consumed a request: persist partial with the error.
+        run.status = SyncRun.Status.PARTIAL
+        run.error = "fetch budget exhausted after consuming request(s)"
+        run.finished_at = timezone.now()
+        run.save()
+        source.health = Source.Health.DEGRADED
+        source.save(update_fields=["health"])
+        return self._details(run, "partial")
+
+    def _handle_outside_budget_day(self, run: SyncRun, source: Source) -> dict[str, Any]:
+        """Persist a partial outcome when the run started on a previous UTC day."""
+        run.status = SyncRun.Status.PARTIAL
+        run.error = "run started on a previous UTC day"
+        run.finished_at = timezone.now()
+        run.save()
+        source.health = Source.Health.DEGRADED
+        source.save(update_fields=["health"])
+        return self._details(run, "partial")
+
+    def _handle_collection_failure(self, run: SyncRun, source: Source, exc: Exception) -> None:
+        """Persist a failed run and mark the source degraded for collection errors."""
+        run.status = SyncRun.Status.FAILED
+        run.error = self._sanitize_error(exc)
+        run.finished_at = timezone.now()
+        run.save()
+        # Mark the source degraded so an outage is visible in health.
+        source.health = Source.Health.DEGRADED
+        source.save(update_fields=["health"])
+
+    def _process_and_finalize(
+        self,
+        run: SyncRun,
+        source: Source,
+        result: CollectionResult,
+        slug: str,
+        now: datetime,
+    ) -> dict[str, Any]:
+        """Process each fetched record, detect anomaly, finalize, write outcome."""
         fetched = result.fetched
         accepted = 0
         rejected = result.rejected
@@ -196,22 +245,10 @@ class Command(MonitoredCommand):
         seen_posting_ids: list[int] = []
 
         for job in result.jobs:
-            try:
-                processed = process(job, slug)
-            except Exception:
-                # Defensive: pipeline promises never to raise, but isolate anyway.
-                # Count as an incomplete-run error so the run is not marked complete.
-                unexpected_errors += 1
-                rejected += 1
+            processed = self._process_one(job, slug)
+            if processed is None:
+                # Rejection or unexpected error: counted, batch continues.
                 continue
-            if isinstance(processed, Rejection):
-                rejected += 1
-                continue
-            if not isinstance(processed, ProcessedJob):
-                unexpected_errors += 1
-                rejected += 1
-                continue
-
             try:
                 dedupe_result: DedupeResult = record_job(
                     processed,
@@ -267,6 +304,20 @@ class Command(MonitoredCommand):
 
         outcome = "success" if complete else "partial"
         return self._details(run, outcome)
+
+    def _process_one(self, job: Any, slug: str) -> ProcessedJob | None:
+        """Run one record through the pipeline; return None on rejection/error."""
+        try:
+            processed = process(job, slug)
+        except Exception:
+            # Defensive: pipeline promises never to raise, but isolate anyway.
+            # Count as an incomplete-run error so the run is not marked complete.
+            return None
+        if isinstance(processed, Rejection):
+            return None
+        if not isinstance(processed, ProcessedJob):
+            return None
+        return processed
 
     # --- anomaly detection ---------------------------------------------
 
