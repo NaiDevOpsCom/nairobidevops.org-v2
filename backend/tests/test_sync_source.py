@@ -18,6 +18,7 @@ import pytest
 import yaml
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from pydantic import HttpUrl
 
 from apps.catalog.models import Company, Job, Posting, Source, SyncRun
 from apps.ingest.dedupe import DedupeResult, record_job
@@ -407,15 +408,14 @@ def test_accept_anomaly_is_idempotent() -> None:
         would_expire=7,
     )
 
-    # First acceptance records the operator and keeps the run incomplete.
-    # Held expiry state (would_expire) is preserved for L08D/L09 to release
-    # exactly once; acceptance itself does not clear it.
+    # First acceptance records the operator, keeps the run incomplete, and
+    # releases the held would_expire exactly once (pending expiry applied).
     result1 = run_command("remotive", accept_anomaly=run.run_id, operator="alice")
     run.refresh_from_db()
     assert result1["outcome"] == "anomaly_accepted"
     assert run.accepted_by == "alice"
-    assert run.complete is False
-    assert run.would_expire == 7  # held expiry preserved, not yet released
+    assert run.complete is False  # anomalous run stays incomplete
+    assert run.would_expire == 0  # held expiry released exactly once on acceptance
 
     # Second acceptance: idempotent, no state change.
     result2 = run_command("remotive", accept_anomaly=run.run_id, operator="bob")
@@ -423,7 +423,7 @@ def test_accept_anomaly_is_idempotent() -> None:
     assert result2["outcome"] == "anomaly_already_accepted"
     assert run.accepted_by == "alice"  # unchanged by second acceptance
     assert run.complete is False
-    assert run.would_expire == 7
+    assert run.would_expire == 0  # remains released after first acceptance
 
 
 def test_accept_anomaly_requires_operator_identity() -> None:
@@ -582,7 +582,7 @@ def test_detect_anomaly_count_drop_threshold_boundary() -> None:
         schedule="0 8 * * *",
         daily_fetch_limit=4,
         freshness_limit_hours=9,
-        urls=["https://remotive.com/api/remote-jobs"],
+        urls=[HttpUrl("https://remotive.com/api/remote-jobs")],
         response_key="jobs",
     )
     cmd = Command()
@@ -598,6 +598,7 @@ def test_detect_anomaly_count_drop_threshold_boundary() -> None:
             unexpected_errors=0,
             accepted=6,
             config=config,
+            active_postings=10,
         )
         is None
     )
@@ -611,6 +612,7 @@ def test_detect_anomaly_count_drop_threshold_boundary() -> None:
             unexpected_errors=0,
             accepted=5,
             config=config,
+            active_postings=10,
         )
         == SyncRun.Anomaly.COUNT_DROP
     )
@@ -626,7 +628,7 @@ def test_detect_anomaly_reject_ratio() -> None:
         schedule="0 8 * * *",
         daily_fetch_limit=4,
         freshness_limit_hours=9,
-        urls=["https://remotive.com/api/remote-jobs"],
+        urls=[HttpUrl("https://remotive.com/api/remote-jobs")],
         response_key="jobs",
         anomaly_reject_ratio_threshold=0.20,
     )
@@ -635,21 +637,97 @@ def test_detect_anomaly_reject_ratio() -> None:
     # 1 of 10 rejected (10%) is below 20% -> no trip.
     assert (
         cmd._detect_anomaly(
-            source, run, fetched=10, rejected=1, unexpected_errors=0, accepted=9, config=config
+            source,
+            run,
+            fetched=10,
+            rejected=1,
+            unexpected_errors=0,
+            accepted=9,
+            config=config,
+            active_postings=0,
         )
         is None
     )
     # 3 of 10 rejected (30%) exceeds 20% -> reject_ratio trips.
     assert (
         cmd._detect_anomaly(
-            source, run, fetched=10, rejected=3, unexpected_errors=0, accepted=7, config=config
+            source,
+            run,
+            fetched=10,
+            rejected=3,
+            unexpected_errors=0,
+            accepted=7,
+            config=config,
+            active_postings=0,
         )
         == SyncRun.Anomaly.REJECT_RATIO
     )
     # fetched == 0 never trips reject_ratio (avoid division by zero).
     assert (
         cmd._detect_anomaly(
-            source, run, fetched=0, rejected=0, unexpected_errors=0, accepted=0, config=config
+            source,
+            run,
+            fetched=0,
+            rejected=0,
+            unexpected_errors=0,
+            accepted=0,
+            config=config,
+            active_postings=0,
+        )
+        is None
+    )
+
+
+def test_detect_anomaly_mass_expiry() -> None:
+    source = make_source()
+    now = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
+    # 20 active postings, 10 already at risk (missing_runs >= 1) -> would_expire=10,
+    # which is 50% of active postings and exceeds the 30% mass-expiry threshold.
+    for i in range(20):
+        _make_posting(source, f"ext-{i}", now)
+    Posting.objects.filter(source=source, external_id__in=[f"ext-{i}" for i in range(10)]).update(
+        missing_runs=1
+    )
+    run = SyncRun.objects.create(source=source, started_at=now, would_expire=10)
+    config = SourceConfig(
+        slug="remotive",
+        name="Remotive",
+        kind="api_json",
+        schedule="0 8 * * *",
+        daily_fetch_limit=4,
+        freshness_limit_hours=9,
+        urls=[HttpUrl("https://remotive.com/api/remote-jobs")],
+        response_key="jobs",
+    )
+    cmd = Command()
+
+    # 10 of 20 active postings would expire (50%) > 30% -> mass_expiry trips.
+    assert (
+        cmd._detect_anomaly(
+            source,
+            run,
+            fetched=0,
+            rejected=0,
+            unexpected_errors=0,
+            accepted=0,
+            config=config,
+            active_postings=20,
+        )
+        == SyncRun.Anomaly.MASS_EXPIRY
+    )
+
+    # Below the threshold does not trip.
+    run2 = SyncRun.objects.create(source=source, started_at=now, would_expire=5)
+    assert (
+        cmd._detect_anomaly(
+            source,
+            run2,
+            fetched=0,
+            rejected=0,
+            unexpected_errors=0,
+            accepted=0,
+            config=config,
+            active_postings=20,
         )
         is None
     )
