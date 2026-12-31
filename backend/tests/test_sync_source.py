@@ -378,14 +378,18 @@ def test_accept_anomaly_is_idempotent() -> None:
         status=SyncRun.Status.PARTIAL,
         complete=False,
         anomaly=SyncRun.Anomaly.REJECT_RATIO,
+        would_expire=7,
     )
 
-    # First acceptance.
+    # First acceptance records the operator and keeps the run incomplete.
+    # Held expiry state (would_expire) is preserved for L08D/L09 to release
+    # exactly once; acceptance itself does not clear it.
     result1 = run_command("remotive", accept_anomaly=run.run_id, operator="alice")
     run.refresh_from_db()
     assert result1["outcome"] == "anomaly_accepted"
     assert run.accepted_by == "alice"
     assert run.complete is False
+    assert run.would_expire == 7  # held expiry preserved, not yet released
 
     # Second acceptance: idempotent, no state change.
     result2 = run_command("remotive", accept_anomaly=run.run_id, operator="bob")
@@ -393,6 +397,7 @@ def test_accept_anomaly_is_idempotent() -> None:
     assert result2["outcome"] == "anomaly_already_accepted"
     assert run.accepted_by == "alice"  # unchanged by second acceptance
     assert run.complete is False
+    assert run.would_expire == 7
 
 
 def test_accept_anomaly_requires_operator_identity() -> None:
