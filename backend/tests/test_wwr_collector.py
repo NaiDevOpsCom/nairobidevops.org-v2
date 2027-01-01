@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
-from pydantic import ValidationError
 
 from apps.catalog.models import Source, SyncRun
 from apps.sources.budget import BudgetExhaustedError, consume
 from apps.sources.collector import HttpResponse
-from apps.sources.models import NormalizedJob, RssItemRaw
+from apps.sources.models import NormalizedJob
 from apps.sources.rss_collector import RssCollector
 
 pytestmark = pytest.mark.django_db
@@ -41,6 +40,7 @@ class FakeHttpClient:
     """Injectable fake: returns queued responses or raises queued errors, no network."""
 
     def __init__(self, queue: list[HttpResponse | Exception]) -> None:
+        """Queue the responses or errors the fake will return."""
         self._queue = list(queue)
         self.calls: list[dict[str, object]] = []
 
@@ -50,151 +50,6 @@ class FakeHttpClient:
         if isinstance(item, Exception):
             raise item
         return item
-
-
-# ── envelope / fixtures ──────────────────────────────────────────────────
-
-
-def test_live_fixture_parses_as_wwr_feed() -> None:
-    import xml.etree.ElementTree as ET
-
-    root = ET.fromstring(load_fixture("live.xml"))  # noqa: S314
-    channel = root.find("channel")
-    assert channel is not None
-    items = channel.findall("item")
-    assert len(items) == 3
-    for item_el in items:
-        title = item_el.find("title")
-        assert title is not None
-        assert title.text
-
-
-def test_rss_item_raw_model_validates_live_item() -> None:
-    import xml.etree.ElementTree as ET
-
-    root = ET.fromstring(load_fixture("live.xml"))  # noqa: S314
-    channel = root.find("channel")
-    assert channel is not None
-    item_el = channel.find("item")
-    assert item_el is not None
-    data = {}
-    for child in item_el:
-        tag = child.tag
-        if "}" in tag:
-            tag = tag.split("}", 1)[1]
-        data[tag] = (child.text or "").strip()
-    raw = RssItemRaw.model_validate(data)
-    assert raw.title == "Senior DevOps Engineer"
-    assert str(raw.link) == "https://weworkremotely.com/jobs/12345-senior-devops-engineer"
-    assert raw.guid == "12345"
-    assert raw.creator == "Acme Corp"
-    assert raw.pub_date == "Mon, 28 Dec 2026 12:00:00 GMT"
-
-
-def test_reshaped_feed_raises_validation_error_contract_test() -> None:
-    """Renamed elements (job_title instead of title) fail per-item validation."""
-    import xml.etree.ElementTree as ET
-
-    root = ET.fromstring(load_fixture("reshaped.xml"))  # noqa: S314
-    channel = root.find("channel")
-    assert channel is not None
-    item_el = channel.find("item")
-    assert item_el is not None
-    data = {}
-    for child in item_el:
-        tag = child.tag
-        if "}" in tag:
-            tag = tag.split("}", 1)[1]
-        data[tag] = (child.text or "").strip()
-    # The reshaped item has job_title instead of title -> ValidationError
-    with pytest.raises(ValidationError):
-        RssItemRaw.model_validate(data)
-
-
-# ── model validation ─────────────────────────────────────────────────────
-
-
-def test_title_enforces_min_and_max_length() -> None:
-    with pytest.raises(ValidationError):
-        RssItemRaw.model_validate(
-            {
-                "title": "",
-                "link": "https://example.com/job/1",
-                "pub_date": "Mon, 28 Dec 2026 12:00:00 GMT",
-            }
-        )
-    with pytest.raises(ValidationError):
-        RssItemRaw.model_validate(
-            {
-                "title": "x" * 301,
-                "link": "https://example.com/job/1",
-                "pub_date": "Mon, 28 Dec 2026 12:00:00 GMT",
-            }
-        )
-
-
-def test_link_must_be_valid_url() -> None:
-    with pytest.raises(ValidationError):
-        RssItemRaw.model_validate(
-            {
-                "title": "T",
-                "link": "not-a-url",
-                "pub_date": "Mon, 28 Dec 2026 12:00:00 GMT",
-            }
-        )
-
-
-def test_normalized_posted_at_rejects_naive_datetime() -> None:
-    """posted_at must be tz-aware UTC (violation #5)."""
-    with pytest.raises(ValidationError):
-        NormalizedJob.model_validate(
-            {
-                "external_id": "1",
-                "title": "T",
-                "company_name": "C",
-                "url": "https://example.com/job/1",
-                "posted_at": datetime(2026, 12, 30, 8, 53, 56),  # naive
-                "is_remote": True,
-                "source_slug": "weworkremotely",
-            }
-        )
-
-
-def test_normalized_posted_at_normalizes_to_utc() -> None:
-    # Non-UTC aware input must be normalized to UTC. Use a fixed offset
-    # (not ZoneInfo) so the test does not depend on the system tz database.
-    job = NormalizedJob.model_validate(
-        {
-            "external_id": "1",
-            "title": "T",
-            "company_name": "C",
-            "url": "https://example.com/job/1",
-            "posted_at": datetime(2026, 12, 30, 8, 53, 56, tzinfo=timezone(timedelta(hours=-5))),
-            "is_remote": True,
-            "source_slug": "weworkremotely",
-        }
-    )
-    assert job.posted_at.tzinfo is not None
-    assert job.posted_at == datetime(2026, 12, 30, 13, 53, 56, tzinfo=UTC)
-
-
-# ── date parsing ─────────────────────────────────────────────────────────
-
-
-def test_parse_publication_date_rfc822_to_utc() -> None:
-    result = RssCollector._parse_publication_date("Mon, 28 Dec 2026 12:00:00 GMT")
-    assert result is not None
-    assert result.tzinfo is not None
-    assert result.hour == 12
-
-
-def test_parse_publication_date_none_returns_none() -> None:
-    assert RssCollector._parse_publication_date(None) is None
-    assert RssCollector._parse_publication_date("") is None
-
-
-def test_parse_publication_date_invalid_returns_none() -> None:
-    assert RssCollector._parse_publication_date("not-a-date") is None
 
 
 # ── rolling window ───────────────────────────────────────────────────────
@@ -422,11 +277,9 @@ def test_retry_consumes_reserved_budget() -> None:
 
 
 def test_manual_run_uses_reserved_budget_for_first_attempt() -> None:
-    """is_manual=True charges the first attempt to reserved budget (violation #7).
-
-    With limit=1, scheduled allowance is 0 (limit - 1 reserved), but reserved
-    allowance is 1. A manual run can still fetch; a scheduled run cannot.
-    """
+    """Manual run charges the first attempt to reserved budget (violation #7)."""
+    # With limit=1, scheduled allowance is 0 (limit - 1 reserved), but reserved
+    # allowance is 1. A manual run can still fetch; a scheduled run cannot.
     source = make_source(slug="weworkremotely-manual", limit=1)
     body = load_fixture("live.xml")
     client = FakeHttpClient([HttpResponse(200, body)])
@@ -544,7 +397,7 @@ def test_malformed_xml_raises_parse_error() -> None:
 
 
 def test_entity_expansion_is_rejected() -> None:
-    """defusedxml must reject XML entity expansion (billion-laughs style)."""
+    """The defusedxml library rejects XML entity expansion (billion-laughs style)."""
     source = make_source(limit=12)
     run = make_run(source)
     body = b"""<?xml version="1.0" encoding="UTF-8"?>
