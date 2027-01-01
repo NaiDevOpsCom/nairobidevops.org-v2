@@ -85,15 +85,11 @@ class RemotiveResponse(BaseModel):
     )
 
 
+# Required fields (title, link) must be present; a record missing any of them
+# is malformed and dropped by the collector. Unknown fields are ignored and
+# string fields are bounded to match catalog column lengths.
 class RssItemRaw(BaseModel):
-    """One RSS ``<item>`` element exactly as a source feed returns it.
-
-    Required fields (``title``, ``link``) must be present; a record missing any
-    of them is malformed and is dropped by the collector. Unknown/added fields
-    are ignored. String fields are bounded to match catalog column lengths so
-    oversized feed values are rejected at the record level rather than silently
-    truncated downstream.
-    """
+    """One RSS item element exactly as a source feed returns it."""
 
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
@@ -113,13 +109,10 @@ class RssItemRaw(BaseModel):
     category: str | list[str] | None = None
 
 
+# items is kept as raw items so individual records can be validated and
+# dropped one at a time rather than failing the whole feed on one bad record.
 class RssFeed(BaseModel):
-    """RSS feed channel containing a list of ``<item>`` elements.
-
-    ``items`` is kept as raw items so individual records can be validated and
-    dropped one at a time rather than failing the whole feed on a single
-    malformed record.
-    """
+    """RSS feed channel containing raw item elements."""
 
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 

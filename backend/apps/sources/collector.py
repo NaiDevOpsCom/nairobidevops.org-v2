@@ -99,19 +99,14 @@ def fetch_with_retry(
     max_bytes: int = DEFAULT_MAX_BYTES,
     timeout: float = REQUEST_TIMEOUT_SECONDS,
     is_manual: bool = False,
-    transient_statuses: frozenset[int] = _TRANSIENT_STATUSES,
     source_name: str = "collector",
 ) -> bytes:
-    """Fetch ``url`` with retry, backoff and fetch-budget consumption.
-
-    Shared by all collectors (:class:`RemotiveCollector`, :class:`RssCollector`)
-    so retry and budget policy never diverge.
-
-    Each attempt consumes the fetch budget via :func:`apps.sources.budget.consume`
-    *before* the request is made. Network/transport errors and transient HTTP
-    statuses are retried with capped exponential backoff; permanent client
-    errors and size-cap violations fail immediately.
-    """
+    """Fetch url with retry, backoff and fetch-budget consumption."""
+    # Shared by all collectors (RemotiveCollector, RssCollector) so retry and
+    # budget policy never diverge. Each attempt consumes the fetch budget via
+    # apps.sources.budget.consume *before* the request is made. Network errors
+    # and transient HTTP statuses are retried with capped exponential backoff;
+    # permanent client errors and size-cap violations fail immediately.
     last_error = ""
     for attempt in range(1, max_retries + 1):
         reserved = is_manual or (attempt > 1)
@@ -129,7 +124,7 @@ def fetch_with_retry(
 
         if response.status >= 400:
             last_error = f"HTTP {response.status}"
-            if response.status in transient_statuses and attempt < max_retries:
+            if response.status in _TRANSIENT_STATUSES and attempt < max_retries:
                 _backoff(attempt)
                 continue
             raise RuntimeError(f"{source_name} collect failed: HTTP {response.status}")
@@ -190,53 +185,18 @@ class RemotiveCollector:
         the batch. A changed feed *shape* (envelope validation failure) is
         raised so tests catch it in fixtures, not production.
         """
-        body = self._fetch_with_retry()
+        body = fetch_with_retry(
+            self.http_client,
+            self.source_url,
+            self.run,
+            max_retries=self.max_retries,
+            max_bytes=self.max_bytes,
+            timeout=REQUEST_TIMEOUT_SECONDS,
+            is_manual=self.is_manual,
+            source_name="remotive",
+        )
         raw = self._parse(body)
         return self._normalize(raw)
-
-    # --- fetch -----------------------------------------------------------
-
-    def _fetch_with_retry(self) -> bytes:
-        last_error = ""
-        for attempt in range(1, self.max_retries + 1):
-            # Manual runs charge every attempt to reserved budget; scheduled
-            # runs charge only the first attempt to scheduled budget.
-            reserved = self.is_manual or (attempt > 1)
-            consume(self.run, reserved=reserved)
-            try:
-                response = self.http_client.fetch(
-                    self.source_url, timeout=REQUEST_TIMEOUT_SECONDS, max_bytes=self.max_bytes
-                )
-            except (httpx.HTTPError, OSError) as exc:
-                # Network/transport errors are transient: retry within budget.
-                last_error = f"{type(exc).__name__}: {exc}"
-                if attempt < self.max_retries:
-                    self._backoff(attempt)
-                continue
-            except ValueError as exc:
-                # Size cap exceeded: not retryable (a bigger response won't
-                # shrink on retry). Fail immediately.
-                raise RuntimeError(f"remotive collect failed: {exc}") from exc
-
-            if response.status >= 400:
-                last_error = f"HTTP {response.status}"
-                if response.status in _TRANSIENT_STATUSES and attempt < self.max_retries:
-                    self._backoff(attempt)
-                    continue
-                # Permanent client/server error: fail without consuming more
-                # retry budget.
-                raise RuntimeError(f"remotive collect failed: HTTP {response.status}")
-            return response.body
-
-        raise RuntimeError(
-            f"remotive collect failed after {self.max_retries} attempts: {last_error}"
-        )
-
-    @staticmethod
-    def _backoff(attempt: int) -> None:
-        """Capped exponential backoff between attempts."""
-        delay = min(BACKOFF_BASE_SECONDS * (2 ** (attempt - 1)), BACKOFF_CAP_SECONDS)
-        time.sleep(delay)
 
     # --- parse -----------------------------------------------------------
 

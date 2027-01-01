@@ -198,11 +198,7 @@ class Command(MonitoredCommand):  # NOSONAR
         manual: bool,
         kind: str,
     ) -> CollectionResult:
-        """Fetch via the collector; the collector consumes the fetch budget.
-
-        Dispatches to :class:`RssCollector` for RSS sources and
-        :class:`RemotiveCollector` for API_JSON sources.
-        """
+        """Fetch via the collector for this source kind; it consumes fetch budget."""
         if kind == Source.Kind.RSS:
             return RssCollector(
                 source_slug=slug,

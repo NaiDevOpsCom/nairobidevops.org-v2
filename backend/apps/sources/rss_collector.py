@@ -1,26 +1,25 @@
-"""We Work Remotely RSS collector: fetch, parse and normalize RSS job records.
+"""We Work Remotely RSS collector: fetch, parse and normalize RSS job records."""
 
-Pure parsing and normalization. The only database touch is the fetch budget
-(:func:`apps.sources.budget.consume`), which is called *outside* any
-transaction and commits on its own. The collector returns a
-:class:`CollectionResult`; the pipeline (L8) persists run outcomes.
-
-Every HTTP attempt (including retries) consumes the fetch budget, so a WWR
-run can never exceed its daily allowance.
-
-Rolling window: only items whose ``pubDate`` falls within ``WINDOW_DAYS`` of
-now are collected. Items with missing or unparseable ``pubDate`` are rejected
-(malformed), while valid items outside the window are skipped (not errors).
-This matches the rolling-window feed contract: ``complete_snapshot`` is false,
-so jobs never expire by absence.
-
-All fetching goes through :func:`apps.common.netsafe.safe_fetch` so that
-feed redirects are validated against SSRF (private/loopback/metadata
-addresses are rejected on every hop). XML is parsed with ``defusedxml`` to
-defend against entity-expansion and external-entity attacks.
-
-System Design v2.1 section 5, Task Plan v3.1 L10 (issue #541).
-"""
+# Pure parsing and normalization. The only database touch is the fetch budget
+# (apps.sources.budget.consume), which is called *outside* any transaction and
+# commits on its own. The collector returns a CollectionResult; the pipeline
+# (L8) persists run outcomes.
+#
+# Every HTTP attempt (including retries) consumes the fetch budget, so a WWR
+# run can never exceed its daily allowance.
+#
+# Rolling window: only items whose pubDate falls within WINDOW_DAYS of now are
+# collected. Items with missing or unparseable pubDate are rejected
+# (malformed), while valid items outside the window are skipped (not errors).
+# This matches the rolling-window feed contract: complete_snapshot is false, so
+# jobs never expire by absence.
+#
+# All fetching goes through apps.common.netsafe.safe_fetch so feed redirects
+# are validated against SSRF (private/loopback/metadata addresses are rejected
+# on every hop). XML is parsed with defusedxml to defend against
+# entity-expansion and external-entity attacks.
+#
+# System Design v2.1 section 5, Task Plan v3.1 L10 (issue #541).
 
 from __future__ import annotations
 
@@ -61,10 +60,6 @@ REQUEST_TIMEOUT_SECONDS = 30.0
 # Matches the documented 45-day age expiry for rolling-window sources.
 WINDOW_DAYS = 45
 
-# Transient HTTP statuses worth retrying. Permanent client errors (4xx except
-# 408/429) fail immediately rather than consuming retry budget.
-_TRANSIENT_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
-
 _HTML_TAG = re.compile(r"<[^>]+>")
 
 # Company prefixes commonly found at the start of WWR titles. Stripped when
@@ -72,14 +67,11 @@ _HTML_TAG = re.compile(r"<[^>]+>")
 _COMPANY_PREFIX_SEP = re.compile(r"^\s*[:\-]\s*")
 
 
+# Validates the URL (http/https only, no credentials, ports 80/443), resolves
+# addresses and rejects non-global ones, follows redirects with validation on
+# every hop, and applies timeouts and a size cap.
 class SafeFetchClient:
-    """HTTP client backed by :func:`apps.common.netsafe.safe_fetch`.
-
-    Validates the URL (http/https only, no credentials, ports 80/443),
-    resolves addresses and rejects non-global ones, follows redirects with
-    validation on every hop, and applies timeouts and a size cap. Suitable
-    for fetching source-configured RSS feed URLs with SSRF protection.
-    """
+    """HTTP client backed by netsafe.safe_fetch with SSRF validation."""
 
     def fetch(self, url: str, *, timeout: float, max_bytes: int) -> HttpResponse:
         try:
@@ -103,19 +95,17 @@ class SafeFetchClient:
         return HttpResponse(result.status, result.body)
 
 
+# The HTTP client is injected so tests run entirely from fixtures with no
+# network. Each attempt consumes the fetch budget via
+# apps.sources.budget.consume; for scheduled runs the first attempt is charged
+# to the scheduled allowance and retries to the reserved allowance. Manual runs
+# charge every attempt to the reserved allowance.
+#
+# The collector is bound to the source-configured URL at construction time; it
+# never accepts caller-supplied or user-controlled URLs, so there is no path
+# for an untrusted URL to bypass apps.common.netsafe.safe_fetch.
 class RssCollector:
-    """Fetch WWR RSS jobs and normalize them.
-
-    The HTTP client is injected so tests run entirely from fixtures with no
-    network. Each attempt consumes the fetch budget via
-    :func:`apps.sources.budget.consume`; for scheduled runs the first attempt
-    is charged to the scheduled allowance and retries to the reserved
-    allowance. Manual runs charge every attempt to the reserved allowance.
-
-    The collector is bound to the source-configured URL at construction time;
-    it never accepts caller-supplied or user-controlled URLs, so there is no
-    path for an untrusted URL to bypass :func:`apps.common.netsafe.safe_fetch`.
-    """
+    """Fetch WWR RSS jobs and normalize them with budget-aware retries."""
 
     def __init__(
         self,
@@ -124,39 +114,31 @@ class RssCollector:
         run: SyncRun,
         http_client: HttpClient,
         *,
-        max_retries: int = MAX_RETRIES,
-        max_bytes: int = DEFAULT_MAX_BYTES,
         is_manual: bool = False,
         window_days: int = WINDOW_DAYS,
     ) -> None:
+        """Configure the collector with its source, run, client and options."""
         self.source_slug = source_slug
         self.source_url = source_url
         self.run = run
         self.http_client = http_client
-        self.max_retries = max_retries
-        self.max_bytes = max_bytes
         self.is_manual = is_manual
         self.window_days = window_days
 
     def collect(self, now: datetime | None = None) -> CollectionResult:
-        """Fetch one feed, normalize valid in-window records, drop malformed ones.
-
-        A malformed record (including missing/unparseable pubDate) is dropped
-        and counted as rejected; it never fails the batch. A changed feed
-        *shape* (envelope validation failure) is raised so tests catch it in
-        fixtures, not production.
-
-        ``now`` overrides the clock for deterministic tests; defaults to now.
-        """
+        """Fetch one feed, normalize valid in-window records, drop malformed ones."""
+        # A malformed record (including missing/unparseable pubDate) is dropped
+        # and counted as rejected; it never fails the batch. A changed feed
+        # *shape* (envelope validation failure) is raised so tests catch it in
+        # fixtures, not production. ``now`` overrides the clock for tests.
         body = fetch_with_retry(
             self.http_client,
             self.source_url,
             self.run,
-            max_retries=self.max_retries,
-            max_bytes=self.max_bytes,
+            max_retries=MAX_RETRIES,
+            max_bytes=DEFAULT_MAX_BYTES,
             timeout=REQUEST_TIMEOUT_SECONDS,
             is_manual=self.is_manual,
-            transient_statuses=_TRANSIENT_STATUSES,
             source_name="rss",
         )
         raw = self._parse(body)
@@ -165,17 +147,11 @@ class RssCollector:
     # --- parse -----------------------------------------------------------
 
     def _parse(self, body: bytes) -> RssFeed:
-        """Validate the RSS feed envelope.
-
-        Uses ``defusedxml`` to defend against XML bombs, entity expansion and
-        external-entity (XXE) attacks.
-
-        Raises :class:`defusedxml.ElementTree.ParseError` on malformed XML.
-        Raises :class:`pydantic.ValidationError` on a changed feed shape -- a
-        contract break that tests catch in fixtures, never production.
-        """
+        """Parse RSS XML with defusedxml and validate the feed envelope."""
         # defusedxml disables external entity resolution and limits entity
-        # expansion, protecting against XXE and XML bomb attacks.
+        # expansion, protecting against XXE and XML bomb attacks. It raises
+        # ParseError on malformed XML; pydantic raises ValidationError on a
+        # changed feed shape -- a contract break tests catch in fixtures.
         root = DefusedElementTree.fromstring(body)
         channel = root.find("channel")
         if channel is None:
@@ -188,12 +164,10 @@ class RssCollector:
 
     @staticmethod
     def _element_to_dict(element: DefusedElementTree.Element) -> dict[str, Any]:
-        """Convert an XML element's children to a dict keyed by tag name.
-
-        Namespaced tags (e.g. ``{uri}creator``) are reduced to their local
-        name. Multiple children with the same tag (e.g. ``<category>``) are
-        combined into a list.
-        """
+        """Convert an XML element's children to a dict keyed by local tag name."""
+        # Namespaced tags (e.g. ``{uri}creator``) are reduced to their local
+        # name. Multiple children with the same tag (e.g. ``<category>``) are
+        # combined into a list.
         data: dict[str, Any] = {}
         lists: dict[str, list[str]] = {}
         for child in element:
@@ -214,12 +188,10 @@ class RssCollector:
     # --- normalize -------------------------------------------------------
 
     def _normalize(self, raw: RssFeed, now: datetime | None = None) -> CollectionResult:
-        """Turn raw RSS items into :class:`NormalizedJob`, dropping malformed ones.
-
-        Items outside the rolling window are skipped (logged, not counted as
-        rejected) because they arrived but are out of scope. Items with
-        missing or unparseable publication dates are counted as rejected.
-        """
+        """Turn raw RSS items into NormalizedJob, dropping malformed ones."""
+        # Items outside the rolling window are skipped (logged, not counted as
+        # rejected) because they arrived but are out of scope. Items with
+        # missing or unparseable publication dates are counted as rejected.
         moment = now or datetime.now(UTC)
         jobs: list[NormalizedJob] = []
         rejected = 0
@@ -306,11 +278,9 @@ class RssCollector:
 
     @staticmethod
     def _strip_company_prefix(title: str, company: str) -> str:
-        """Strip a leading ``Company: Title`` or ``Company - Title`` prefix.
-
-        Tries the full company name first, then the company's first word,
-        since WWR titles sometimes abbreviate the company.
-        """
+        """Strip a leading Company: Title or Company - Title prefix."""
+        # Try the full company name first, then the company's first word, since
+        # WWR titles sometimes abbreviate the company.
         candidates = [company]
         first_word = company.split()[0] if company.split() else ""
         if first_word and first_word != company:
@@ -333,14 +303,12 @@ class RssCollector:
 
     @staticmethod
     def _extract_location(category: str | list[str] | None) -> str | None:
-        """Best-effort extraction of a location from RSS category tags.
-
-        WWR RSS does not provide a structured location field. Only category
-        tags that positively match a known city or country are returned as the
-        location, so geographically restricted jobs carry their restrictions
-        into eligibility evaluation. Ordinary role/category tags (DevOps,
-        Infrastructure, ...) are deliberately not treated as locations.
-        """
+        """Return a known city/country category as location, else None."""
+        # WWR RSS does not provide a structured location field. Only category
+        # tags that positively match a known city or country are returned as
+        # the location, so geographically restricted jobs carry their
+        # restrictions into eligibility evaluation. Ordinary role/category tags
+        # (DevOps, Infrastructure, ...) are deliberately not locations.
         cats = record_category_list(category)
         if not cats:
             return None
