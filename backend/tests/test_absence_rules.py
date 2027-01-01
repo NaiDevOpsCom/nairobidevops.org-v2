@@ -15,10 +15,12 @@ Database tests need MySQL 8.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import pytest
+import yaml
 
 from apps.catalog.models import Job, Posting, Source
 from apps.sources.collector import CollectionResult, HttpResponse
@@ -35,11 +37,12 @@ def make_source(
     *,
     complete_snapshot: bool = True,
     enabled: bool = True,
+    kind: str = Source.Kind.API_JSON,
 ) -> Source:
     return Source.objects.create(
         slug=slug,
         name=slug.title(),
-        kind=Source.Kind.API_JSON,
+        kind=kind,
         complete_snapshot=complete_snapshot,
         enabled=enabled,
     )
@@ -345,27 +348,51 @@ def test_non_complete_run_never_changes_missing_runs() -> None:
 def test_one_source_failing_leaves_another_source_jobs_untouched() -> None:
     """Absence rules are per-source: source A's omissions never touch source B."""
     source_a = make_source(slug="remotive", complete_snapshot=True)
-    source_b = make_source(slug="weworkremotely", complete_snapshot=True)
-    # Source A has 4 jobs so omitting 1 (25%) stays under the 30% breaker.
-    jobs_a = [
-        _normalized_job("1", "Job A1", "Co A", source_slug="remotive"),
-        _normalized_job("2", "Job A2", "Co A", source_slug="remotive"),
-        _normalized_job("3", "Job A3", "Co A", source_slug="remotive"),
-        _normalized_job("4", "Job A4", "Co A", source_slug="remotive"),
-    ]
-    jobs_b = [_normalized_job("10", "Job B", "Co B", source_slug="weworkremotely")]
+    # Source B must be api_json (complete_snapshot=True is invalid for RSS).
+    # Use a temp YAML file so the slug doesn't collide with weworkremotely.yml.
+    import tempfile
 
-    # Run both sources once.
-    with patch(
-        "apps.sources.management.commands.sync_source.RemotiveCollector.collect",
-        return_value=_make_result(jobs_a),
-    ):
-        run_command("remotive")
-    with patch(
-        "apps.sources.management.commands.sync_source.RemotiveCollector.collect",
-        return_value=_make_result(jobs_b),
-    ):
-        run_command("weworkremotely")
+    with tempfile.TemporaryDirectory() as tmpdir:
+        config_path = Path(tmpdir) / "test-source-b.yml"
+        config_path.write_text(
+            yaml.safe_dump(
+                {
+                    "slug": "test-source-b",
+                    "name": "Test Source B",
+                    "kind": "api_json",
+                    "schedule": "0 6 * * *",
+                    "daily_fetch_limit": 4,
+                    "freshness_limit_hours": 7,
+                    "urls": ["https://example.com/rss"],
+                    "response_key": "jobs",
+                    "complete_snapshot": True,
+                }
+            ),
+            encoding="utf-8",
+        )
+        source_b = make_source(
+            slug="test-source-b", complete_snapshot=True, kind=Source.Kind.API_JSON
+        )
+        # Source A has 4 jobs so omitting 1 (25%) stays under the 30% breaker.
+        jobs_a = [
+            _normalized_job("1", "Job A1", "Co A", source_slug="remotive"),
+            _normalized_job("2", "Job A2", "Co A", source_slug="remotive"),
+            _normalized_job("3", "Job A3", "Co A", source_slug="remotive"),
+            _normalized_job("4", "Job A4", "Co A", source_slug="remotive"),
+        ]
+        jobs_b = [_normalized_job("10", "Job B", "Co B", source_slug="test-source-b")]
+
+        # Run both sources once.
+        with patch(
+            "apps.sources.management.commands.sync_source.RemotiveCollector.collect",
+            return_value=_make_result(jobs_a),
+        ):
+            run_command("remotive")
+        with patch(
+            "apps.sources.management.commands.sync_source.RemotiveCollector.collect",
+            return_value=_make_result(jobs_b),
+        ):
+            run_command("test-source-b", sources_dir=tmpdir)
 
     # Source A omits job 2 twice (25% each time, under the breaker).
     jobs_a_minus_one = [j for j in jobs_a if j.external_id != "2"]

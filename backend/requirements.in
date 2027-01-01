@@ -13,3 +13,6 @@ httpx>=0.27,<0.30
 pydantic>=2.10,<3
 PyYAML>=6.0.1,<7
 # lxml is still pending a separate wheel check.
+# Added for safe XML parsing of RSS feeds (Bandit B405/B314); defusedxml wheel
+# proven installable on this host (issue #541).
+defusedxml>=0.7.1,<1
