@@ -129,7 +129,7 @@ make install                        # creates .venv and installs hash-pinned dep
 make run                            # serves Django at http://127.0.0.1:8000
 ```
 
-The Vite config proxies `/job` to `http://127.0.0.1:8000`, so the frontend can call the local Django stub API at `/job/api/jobs`. See [`backend/README.md`](./backend/README.md) for database creation, the test database grant, and more detail.
+The Vite config proxies `/job` to `http://127.0.0.1:8000`, so the frontend can call the local database-backed Django API at `/job/api/jobs`. See [`backend/README.md`](./backend/README.md) for database creation, the test database grant, and more detail.
 
 ### Jobs API (optional, local)
 

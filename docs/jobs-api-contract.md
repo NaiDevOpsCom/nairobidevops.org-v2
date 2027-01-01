@@ -32,24 +32,26 @@ regression is covered by `resolveApiBase` and `fetchJobs` tests in
 |---|---|---|
 | `q` | text, max 100 chars | Title, company and description. Longer input is truncated |
 | `track` | csv of `core,security,software,data_ai,product,qa` | |
-| `role_type` | csv of role names | Classifier role names from `facets.role_type`; `Uncategorised` is never returned |
+| `role_type` | csv of role names | Classifier role names from `facets.role_type`; `Uncategorised` is internal and rejected with 400 |
 | `location_type` | csv of `africa_remote,africa_onsite,international_remote` | |
 | `eligibility` | csv of `africa_based,open_worldwide,unclear,restricted` | **Omitted = all except `restricted`.** The UI offers a default-off Restricted toggle; `restricted` only when asked for |
 | `experience` | single value: `junior`, `senior`, `lead`, `unspecified` | Derived from title tokens by `classify_experience()`; empty/absent = no filter |
 | `posted_within` | single value: `24h`, `7d`, `30d` | Based on `posted_at`; empty/absent = no filter |
-| `sort` | `newest` (default), `closing_soon`, `relevance` | `relevance` needs a non-empty `q`; without `q` it falls back to `newest`. `salary_desc` is accepted temporarily for frontend compatibility, not as part of the launch set (see **Proposed**) |
+| `sort` | `newest` (default), `closing_soon`, `relevance` | `closing_soon` puts future close dates first, then jobs with no close date, then past-due dates awaiting expiry. `relevance` needs a non-empty `q`; without `q` it falls back to `newest`. `salary_desc` is accepted temporarily for frontend compatibility, not as part of the launch set (see **Proposed**) |
 | `page` | integer, default 1 | Clamped to 1..200 |
 | `per_page` | integer, default 20 | Clamped to 1..50. Asking for 1000 returns 50 |
 
 Each csv accepts at most 10 values. An unknown enum value (including `experience` or
-`posted_within`), an unknown `sort`, or a non-integer `page`/`per_page` returns **400**
-`{"error": "..."}`. Out-of-range numbers are clamped, not errors. Jobs with role `Uncategorised`
-are never returned. `relevance` sorting without `q` is treated as `newest`, not an error.
+`posted_within`), the internal `role_type=Uncategorised` sentinel, an unknown `sort`, or a
+non-integer `page`/`per_page` returns **400** `{"error": "..."}`. Out-of-range numbers are clamped,
+not errors, even when the integer is arbitrarily long. Jobs with role `Uncategorised` are never
+returned. `relevance` sorting without `q` is treated as `newest`, not an error.
 
 The `q` scope is title, company and description (the `job_search_ft` FULLTEXT index; tags are not
-searched). Terms shorter than the FULLTEXT minimum (3 characters) fall back to `LIKE` on title and
-company only, ordered by `posted_at` descending; `sort=relevance` orders by FULLTEXT score
-descending, then `posted_at` descending.
+searched). If any FULLTEXT word token in the query is shorter than the FULLTEXT minimum (3
+characters, for example `go`, `C++` or `CI/CD`), the query falls back to `LIKE` on title and company
+only, ordered by `posted_at` descending; `sort=relevance` orders by FULLTEXT score descending, then
+`posted_at` descending.
 
 ### Response 200
 
@@ -65,11 +67,12 @@ descending, then `posted_at` descending.
 
 - `stats` and `facets` describe **all publicly visible open jobs**, not the filtered result, so
   counts stay stable while the user filters. `total` is the filtered count.
-- The public universe is `status=active`, roles other than `Uncategorised`, at least one posting,
-  and the default eligibility set (`africa_based`, `open_worldwide`, `unclear`) unless
-  `eligibility=restricted` is requested explicitly. `open_count` is that universe's size;
-  `closing_this_week` counts public jobs whose `closes_at` falls after the current moment and
-  within the next 7 days.
+- The public universe is `status=active`, roles other than `Uncategorised`, and at least one live
+  posting (`gone_at` is null) whose `apply_url_status` is `unchecked` or `ok`. `stats` and `facets`
+  always use the default eligibility set (`africa_based`, `open_worldwide`, `unclear`);
+  `eligibility=restricted` changes only the listing's `jobs` and `total`, never `open_count` or
+  facet counts. `closing_this_week` counts default-universe jobs whose `closes_at` falls after the
+  current moment and within the next 7 days.
 - `stats.last_synced_at` is the newest complete successful run across enabled, non-employer
   sources. The client turns it into "5h ago" at render time.
 - `source_status` lists enabled, non-employer sources, ordered by slug. `source_status[].status` is
@@ -145,11 +148,16 @@ job, source or sync-run changes. Database failures return the same generic `503`
 ## `GET /job/out/<id>`
 
 Id only, never a URL. Responds 302 to the stored `http`/`https` apply URL with
-`Cache-Control: no-store`. Returns 404 if the id is unknown, the stored URL is not http(s), or its
-`apply_url_status` has failed validation. A link not yet checked is not a failure. For a job with
-multiple postings, the listing's `source`/`is_affiliate` fields and this redirect both use the
-primary posting: an active sighting over a gone one, then earliest `first_seen_at`, then lowest id.
-Never fetches the target.
+`Cache-Control: no-store`. Returns 404 with `no-store` if the id is unknown, the job is not in the
+public listing universe (active, role other than `Uncategorised`, at least one live `unchecked` or
+`ok` posting), the stored URL is malformed or not http(s), or its `apply_url_status` has failed
+validation. A link not yet checked is not a failure. Restricted eligibility stays redirectable
+because the listing exposes those jobs when requested explicitly. For a job with multiple
+postings, the listing's `source`/`is_affiliate` fields and this redirect both use the primary
+posting: an active sighting over a gone one, then earliest `first_seen_at`, then lowest id. On a
+successful redirect the API records one anonymous per-job per-UTC-day apply click with an atomic
+upsert, skipping known bots by User-Agent; no IP, User-Agent or identifier is stored. Database
+failures return the generic `503` JSON with `no-store`. The endpoint never fetches the target.
 
 ## Decisions recorded in issue #521
 

@@ -18,7 +18,7 @@ Source of truth: System Design v2.1, Task Plan v3.1.
 | `config/urls.py` | Secret-path admin first, catalog routes, slug catch-all reserved for last |
 | `apps/common/` | `MonitoredCommand` (heartbeat, `GET_LOCK`, JSON log line), `heartbeat.ping`, `check_setup`, `netsafe.safe_fetch`, rate limiting, cache keys/versioning, disk usage |
 | `apps/catalog/` | Models/migrations, admin and moderation, `/health` and freshness endpoints, jobs API (`api_params`, `api_queries`, `api_views`), cache invalidation signals |
-| `apps/sources/` | Source configuration schema/loader, daily fetch budget, Remotive collector and normalized-job contract. We Work Remotely arrives in L10 |
+| `apps/sources/` | Source configuration schema/loader, daily fetch budget, Remotive and We Work Remotely collectors (L7/L10) and normalized-job contract |
 | `apps/ingest/` | Pure L08A pipeline (`validate`, `normalize`, `classify`, `eligibility`, `pipeline`) and database-aware L08B `dedupe` |
 | `apps/{notify,stats,submissions}/` | Models/admin shells; notification and submission workflows arrive later |
 | `deploy/passenger_wsgi.py.example` | Template for the server app root (Phase D, do not deploy yet) |
@@ -166,9 +166,9 @@ MySQL 8 authentication.
 
 ## Next steps (docs/task-plan.md)
 
-L08C `sync_source` and `SyncRun` orchestration, then L08D anomaly breaker, L09 expiry, L10 We Work
-Remotely collector, L11/L12 real API and pages, and the remaining L14/L16 commands and submission
-workflows. The admin foundation is already in place (TOTP and remaining queues land later).
+L12 server-rendered job pages (`/job/<slug>`, JSON-LD, sitemap), the remaining L14/L16 commands and
+submission workflows, and the L15 frontend rewrite against the database-backed API. The admin
+foundation is already in place (TOTP and remaining queues land later).
 
 ## Rate limiting (L4a)
 

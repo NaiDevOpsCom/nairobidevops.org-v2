@@ -13,7 +13,6 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.core.cache import cache
 from django.db import DatabaseError
-from django.db.models import F
 from django.http import (
     HttpRequest,
     HttpResponse,
@@ -24,9 +23,11 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET
 
 from apps.common import cachekeys
+from apps.common.upsert import increment
+from apps.stats.models import DailyStat
 
 from .api_params import BadRequest, parse_listing_query
-from .api_queries import build_listing, build_stats_and_facets
+from .api_queries import build_listing, build_stats_and_facets, public_posting
 from .models import Posting
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,14 @@ logger = logging.getLogger(__name__)
 JOBS_CACHE_CONTROL = "public, max-age=30, s-maxage=60, stale-while-revalidate=120"
 STATS_CACHE_CONTROL = "public, max-age=60, s-maxage=300"
 NO_STORE = "no-store"
+_BOT_USER_AGENT_MARKERS = (
+    "bot",
+    "crawler",
+    "spider",
+    "slurp",
+    "facebookexternalhit",
+    "preview",
+)
 
 
 def _cache_get(key: str) -> Any | None:
@@ -108,15 +117,33 @@ def _not_found() -> HttpResponse:
     return response
 
 
+def _is_known_bot(request: HttpRequest) -> bool:
+    agent = request.META.get("HTTP_USER_AGENT", "").lower()
+    return any(marker in agent for marker in _BOT_USER_AGENT_MARKERS)
+
+
+def _record_apply_click(request: HttpRequest, job_id: int) -> None:
+    """Count an anonymous per-job daily apply click; never store identifiers."""
+    if _is_known_bot(request):
+        return
+    try:
+        increment(
+            DailyStat,
+            {"job_id": job_id, "date": timezone.localdate()},
+            "apply_clicks",
+        )
+    except DatabaseError:
+        logger.exception("jobs api apply click counter failed")
+
+
 @require_GET
 def out(request: HttpRequest, job_id: int) -> HttpResponse:
     """Redirect only to a validated stored posting URL; never fetch the target."""
-    posting = (
-        Posting.objects.filter(job_id=job_id)
-        .order_by(F("gone_at").asc(nulls_first=True), "first_seen_at", "pk")
-        .only("apply_url", "apply_url_status")
-        .first()
-    )
+    try:
+        posting = public_posting(job_id)
+    except DatabaseError:
+        logger.exception("jobs api redirect database error")
+        return _unavailable()
     if posting is None:
         return _not_found()
 
@@ -126,10 +153,14 @@ def out(request: HttpRequest, job_id: int) -> HttpResponse:
     }:
         return _not_found()
 
-    parsed = urlsplit(posting.apply_url)
+    try:
+        parsed = urlsplit(posting.apply_url)
+    except ValueError:
+        return _not_found()
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         return _not_found()
 
+    _record_apply_click(request, job_id)
     response = HttpResponseRedirect(posting.apply_url)
     response["Cache-Control"] = NO_STORE
     return response

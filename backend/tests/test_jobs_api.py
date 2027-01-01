@@ -14,6 +14,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.catalog.models import Posting, Source
+from apps.stats.models import DailyStat
 from tests.jobs_api_support import make_job, make_run, make_source
 
 pytestmark = pytest.mark.django_db
@@ -137,7 +138,6 @@ def test_filters_combine_and_exclude_non_public_jobs(dataset: dict[str, Any]) ->
         "track=core": {"core"},
         "track=core,data_ai": {"core", "data"},
         "role_type=SRE": {"core"},
-        "role_type=Uncategorised": set(),
         "location_type=africa_onsite": {"security"},
         "eligibility=restricted": {"restricted"},
         "experience=junior": {"data"},
@@ -151,6 +151,15 @@ def test_filters_combine_and_exclude_non_public_jobs(dataset: dict[str, Any]) ->
         assert status == 200, query
         ids = {job["id"] for job in body["jobs"]}
         assert ids == {expected_ids[name] for name in expected}, query
+
+
+def test_role_filter_rejects_the_internal_uncategorised_sentinel(
+    dataset: dict[str, Any],
+) -> None:
+    status, body, cache = get_json(Client(), "/api/jobs?role_type=Uncategorised")
+    assert status == 400
+    assert "role_type" in body["error"]
+    assert cache == "no-store"
 
 
 def test_sorts_are_deterministic(dataset: dict[str, Any]) -> None:
@@ -174,6 +183,34 @@ def test_sorts_are_deterministic(dataset: dict[str, Any]) -> None:
         dataset["core"].pk,
         dataset["security"].pk,
         dataset["data"].pk,
+    ]
+
+
+def test_closing_soon_puts_future_dates_before_past_due_dates(
+    dataset: dict[str, Any],
+) -> None:
+    now = dataset["now"]
+    past_due = make_job(
+        dataset["remotive"],
+        title="Past Due Engineer",
+        company="OverdueCo",
+        posted_at=now,
+        closes_at=now - timedelta(hours=1),
+    )
+    no_deadline = make_job(
+        dataset["remotive"],
+        title="No Deadline Engineer",
+        company="OpenCo",
+        posted_at=now,
+        closes_at=None,
+    )
+    _, closing, _ = get_json(Client(), "/api/jobs?sort=closing_soon")
+    assert [j["id"] for j in closing["jobs"]] == [
+        dataset["core"].pk,
+        dataset["data"].pk,
+        no_deadline.pk,
+        dataset["security"].pk,
+        past_due.pk,
     ]
 
 
@@ -232,6 +269,13 @@ def test_search_uses_fulltext_description_and_restricted_short_fallback(
         posted_at=now,
         description="No mention in searchable fields",
     )
+    older_company_match = make_job(
+        dataset["remotive"],
+        title="Platform Engineer",
+        company="GoWorks",
+        posted_at=now - timedelta(hours=1),
+        description="No mention in searchable fields",
+    )
     description_only = make_job(
         dataset["remotive"],
         title="Platform Role",
@@ -240,9 +284,27 @@ def test_search_uses_fulltext_description_and_restricted_short_fallback(
         description="We go places",
     )
     _, short, _ = get_json(client, "/api/jobs?q=go")
-    short_ids = {j["id"] for j in short["jobs"]}
-    assert go_job.pk in short_ids
-    assert description_only.pk not in short_ids
+    assert [j["id"] for j in short["jobs"]] == [go_job.pk, older_company_match.pk]
+    assert description_only.pk not in {j["id"] for j in short["jobs"]}
+
+    cpp_job = make_job(
+        dataset["remotive"],
+        title="C++ Platform Engineer",
+        company="CppCo",
+        posted_at=now,
+        description="Native tooling",
+    )
+    ci_job = make_job(
+        dataset["remotive"],
+        title="CI/CD Engineer",
+        company="PipelineCo",
+        posted_at=now,
+        description="Build pipelines",
+    )
+    _, cpp, _ = get_json(client, "/api/jobs?q=C%2B%2B")
+    assert [j["id"] for j in cpp["jobs"]] == [cpp_job.pk]
+    _, ci, _ = get_json(client, "/api/jobs?q=CI%2FCD")
+    assert [j["id"] for j in ci["jobs"]] == [ci_job.pk]
 
 
 def test_sql_injection_shaped_search_is_data_not_sql(dataset: dict[str, Any]) -> None:
@@ -265,6 +327,12 @@ def test_pagination_is_bounded_and_counts_match(dataset: dict[str, Any]) -> None
     _, capped, _ = get_json(client, "/api/jobs?per_page=1000&page=9999")
     assert capped["per_page"] == 50 and capped["page"] == 200
     assert capped["jobs"] == [] and capped["total"] == 3
+
+    huge = "9" * 5000
+    _, extreme, _ = get_json(client, f"/api/jobs?per_page=-{huge}&page={huge}")
+    assert extreme["per_page"] == 1 and extreme["page"] == 200
+    status, body, _ = get_json(client, "/api/jobs?page=1.5")
+    assert status == 400 and "page" in body["error"]
 
 
 def test_statistics_and_facets_use_the_default_public_universe(
@@ -320,6 +388,8 @@ def test_source_status_is_derived_from_runs_without_leaking_errors(
     make_source("new-source", name="New")
 
     _, body, _ = get_json(Client(), "/api/jobs")
+    slugs = [row["slug"] for row in body["source_status"]]
+    assert slugs == sorted(slugs)
     by_slug = {row["slug"]: row for row in body["source_status"]}
 
     assert set(by_slug) == {"remotive", "weworkremotely", "stale", "degraded", "down", "new-source"}
@@ -341,6 +411,25 @@ def test_only_enabled_non_employer_sources_are_public(dataset: dict[str, Any]) -
     _, body, _ = get_json(Client(), "/api/jobs")
     slugs = {row["slug"] for row in body["source_status"]}
     assert "private" not in slugs and "employer" not in slugs
+
+
+def test_public_universe_requires_a_live_usable_posting() -> None:
+    now = timezone.now()
+    source = make_source("remotive")
+    hidden = [
+        make_job(source, title="Gone", gone_at=now - timedelta(days=1)),
+        make_job(source, title="Broken", apply_url_status=Posting.ApplyUrlStatus.BROKEN),
+        make_job(source, title="Blocked", apply_url_status=Posting.ApplyUrlStatus.BLOCKED),
+    ]
+    ok = make_job(source, title="Ok", apply_url_status=Posting.ApplyUrlStatus.OK)
+    unchecked = make_job(
+        source, title="Unchecked", apply_url_status=Posting.ApplyUrlStatus.UNCHECKED
+    )
+
+    _, body, _ = get_json(Client(), "/api/jobs?per_page=50")
+    assert {job["id"] for job in body["jobs"]} == {ok.pk, unchecked.pk}
+    assert body["stats"]["open_count"] == 2
+    assert all(job["id"] not in {j.pk for j in hidden} for job in body["jobs"])
 
 
 def test_affiliate_flag_comes_from_primary_posting_source(dataset: dict[str, Any]) -> None:
@@ -443,16 +532,55 @@ def test_out_redirect_refuses_blocked_broken_and_non_http_urls() -> None:
     blocked = make_job(source, apply_url="https://example.com/blocked", apply_url_status="blocked")
     broken = make_job(source, apply_url="https://example.com/broken", apply_url_status="broken")
     javascript = make_job(source, apply_url="javascript:alert(1)", apply_url_status="ok")
+    malformed = make_job(source, apply_url="https://[bad", apply_url_status="ok")
     client = Client()
     for url in (
         f"/out/{blocked.pk}",
         f"/out/{broken.pk}",
         f"/out/{javascript.pk}",
+        f"/out/{malformed.pk}",
         "/out/99999",
     ):
         response = client.get(url)
         assert response.status_code == 404
         assert response["Cache-Control"] == "no-store"
+
+
+def test_out_redirect_restricts_to_public_jobs() -> None:
+    now = timezone.now()
+    source = make_source("remotive")
+    hidden = [
+        make_job(source, title="Pending", status="pending_review"),
+        make_job(source, title="Expired", status="expired"),
+        make_job(source, title="Archived", status="archived"),
+        make_job(source, title="Rejected", status="rejected"),
+        make_job(source, title="Uncategorised", role_type="Uncategorised"),
+        make_job(source, title="No posting", with_posting=False),
+        make_job(source, title="Gone", gone_at=now - timedelta(days=1)),
+        make_job(source, title="Broken", apply_url_status=Posting.ApplyUrlStatus.BROKEN),
+        make_job(source, title="Blocked", apply_url_status=Posting.ApplyUrlStatus.BLOCKED),
+    ]
+    restricted = make_job(source, title="Restricted", eligibility="restricted")
+    active = make_job(source, title="Active")
+    client = Client()
+    for job in hidden:
+        response = client.get(f"/out/{job.pk}")
+        assert response.status_code == 404, job.title
+        assert response["Cache-Control"] == "no-store"
+    assert client.get(f"/out/{restricted.pk}").status_code == 302
+    assert client.get(f"/out/{active.pk}").status_code == 302
+
+
+def test_out_database_failure_is_generic_503(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(job_id: int) -> Posting | None:
+        raise DatabaseError("secret database host and SQL")
+
+    monkeypatch.setattr("apps.catalog.api_views.public_posting", fail)
+    response = Client().get("/out/1")
+    assert response.status_code == 503
+    assert json.loads(response.content) == {"error": "Service unavailable"}
+    assert b"secret" not in response.content
+    assert response["Cache-Control"] == "no-store"
 
 
 def test_out_redirect_prefers_active_posting_and_allows_unchecked() -> None:
@@ -477,3 +605,61 @@ def test_out_redirect_prefers_active_posting_and_allows_unchecked() -> None:
     assert response.status_code == 302
     assert response["Location"] == "https://example.com/active"
     assert response["Cache-Control"] == "no-store"
+
+
+def test_out_redirect_uses_earliest_active_posting() -> None:
+    now = timezone.now()
+    source = make_source("remotive")
+    job = make_job(
+        source,
+        apply_url="https://example.com/later",
+        first_seen_at=now,
+    )
+    Posting.objects.create(
+        job=job,
+        source=source,
+        external_id="earlier",
+        apply_url="https://example.com/earlier",
+        apply_url_status=Posting.ApplyUrlStatus.OK,
+        first_seen_at=now - timedelta(hours=1),
+    )
+    response = Client().get(f"/out/{job.pk}")
+    assert response.status_code == 302
+    assert response["Location"] == "https://example.com/earlier"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_out_redirect_counts_anonymous_apply_clicks_and_skips_bots() -> None:
+    source = make_source("remotive")
+    job = make_job(source)
+    blocked = make_job(source, apply_url_status=Posting.ApplyUrlStatus.BLOCKED)
+    client = Client()
+    for _ in range(2):
+        response = client.get(f"/out/{job.pk}", HTTP_USER_AGENT="Mozilla/5.0")
+        assert response.status_code == 302
+    stat = DailyStat.objects.get(job=job, date=timezone.localdate())
+    assert stat.apply_clicks == 2
+
+    bot = client.get(f"/out/{job.pk}", HTTP_USER_AGENT="Googlebot/2.1")
+    assert bot.status_code == 302
+    stat.refresh_from_db()
+    assert stat.apply_clicks == 2
+
+    blocked_response = client.get(f"/out/{blocked.pk}", HTTP_USER_AGENT="Mozilla/5.0")
+    assert blocked_response.status_code == 404
+    assert not DailyStat.objects.filter(job=blocked).exists()
+
+
+def test_out_counter_failure_does_not_block_redirect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = make_source("remotive")
+    job = make_job(source)
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise DatabaseError("counter unavailable")
+
+    monkeypatch.setattr("apps.catalog.api_views.increment", fail)
+    response = Client().get(f"/out/{job.pk}")
+    assert response.status_code == 302
+    assert response["Location"] == "https://example.com/apply"

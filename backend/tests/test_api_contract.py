@@ -86,6 +86,14 @@ def sample_data() -> dict[str, Any]:
         posted_at=now - timedelta(hours=2),
         apply_url="https://weworkremotely.com/jobs/2",
     )
+    make_job(
+        remotive,
+        title="Restricted SRE",
+        company="LocalCo",
+        eligibility="restricted",
+        posted_at=now - timedelta(hours=3),
+        apply_url="https://remotive.com/jobs/3",
+    )
     return {"job": job, "sources": [remotive, wwr]}
 
 
@@ -110,8 +118,7 @@ def test_success_envelope_contract() -> None:
     assert isinstance(body["per_page"], int) and 1 <= body["per_page"] <= 50
     assert isinstance(body["total"], int) and body["total"] >= len(body["jobs"])
     assert isinstance(body["total_pages"], int)
-    assert cache_control is not None
-    assert "public" in cache_control and "max-age=30" in cache_control
+    assert cache_control == "public, max-age=30, s-maxage=60, stale-while-revalidate=120"
 
     stats = body["stats"]
     assert {"open_count", "closing_this_week", "last_synced_at"} <= stats.keys()
@@ -181,6 +188,11 @@ def test_filter_does_not_change_stats_or_facets() -> None:
     assert filtered["facets"] == default_body["facets"]
     assert filtered["total"] <= default_body["total"]
 
+    _, restricted, _ = get_json("/api/jobs?eligibility=restricted")
+    assert restricted["stats"] == default_body["stats"]
+    assert restricted["facets"] == default_body["facets"]
+    assert restricted["total"] == 1
+
 
 def test_restricted_hidden_by_default_and_public_roles_only() -> None:
     _, body, _ = get_json("/api/jobs?per_page=50")
@@ -200,6 +212,7 @@ def test_invalid_parameters_return_400_with_error_message() -> None:
         "per_page=1.5",
         "track=" + ",".join(["core"] * 11),
         "role_type=" + ",".join(["SRE"] * 11),
+        "role_type=Uncategorised",
     ]
     for query in bad_queries:
         status, body, cache = get_json(f"/api/jobs?{query}")

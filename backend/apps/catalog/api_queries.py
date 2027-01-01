@@ -7,30 +7,39 @@ The public queryset is the single visibility boundary. HTTP validation lives in
 from __future__ import annotations
 
 import math
+import re
 from collections import defaultdict
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import Any
 
 from django.db.models import (
+    Case,
     Count,
     Exists,
     F,
+    FloatField,
+    Func,
+    IntegerField,
     Max,
     OuterRef,
     Q,
     QuerySet,
     Subquery,
     Value,
+    When,
 )
-from django.db.models.expressions import RawSQL
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from .api_params import DEFAULT_VISIBLE, ListingQuery
+from .api_params import (
+    DEFAULT_VISIBLE,
+    ELIGIBILITIES,
+    UNCATEGORISED,
+    ListingQuery,
+)
 from .models import Job, Posting, Source, SyncRun
 
-UNCATEGORISED = "Uncategorised"
 CLOSING_WINDOW = timedelta(days=7)
 POSTED_WINDOWS = {
     "24h": timedelta(hours=24),
@@ -38,20 +47,45 @@ POSTED_WINDOWS = {
     "30d": timedelta(days=30),
 }
 FULLTEXT_MIN_TOKEN = 3
+_USABLE_APPLY_STATUSES = (
+    Posting.ApplyUrlStatus.UNCHECKED,
+    Posting.ApplyUrlStatus.OK,
+)
+_WORD_RE = re.compile(r"[A-Za-z0-9_]+")
+
+
+def _fulltext_score(query: str) -> Func:
+    """MySQL FULLTEXT relevance score with the query passed as a bound parameter."""
+    return Func(
+        Value(query),
+        template=(
+            "MATCH(title, company_name, description) "
+            "AGAINST (%(expressions)s IN NATURAL LANGUAGE MODE)"
+        ),
+        output_field=FloatField(),
+    )
+
+
+def usable_postings() -> QuerySet[Posting]:
+    """Postings that can still send a visitor to a valid apply target."""
+    return Posting.objects.filter(
+        gone_at__isnull=True,
+        apply_url_status__in=_USABLE_APPLY_STATUSES,
+    )
 
 
 def public_jobs(eligibilities: Iterable[str] | None = None) -> QuerySet[Job]:
-    """Canonical public universe: active, categorised, with a usable posting.
+    """Canonical public universe: active, categorised, with a usable live posting.
 
     Default visibility excludes restricted jobs. A caller asking explicitly for
     eligibility values gets exactly those values.
     """
     allowed = tuple(eligibilities) if eligibilities else tuple(DEFAULT_VISIBLE)
-    has_posting = Posting.objects.filter(job_id=OuterRef("pk"))
+    has_usable_posting = usable_postings().filter(job_id=OuterRef("pk"))
     return (
         Job.objects.filter(status=Job.Status.ACTIVE, eligibility__in=allowed)
         .exclude(role_type=UNCATEGORISED)
-        .filter(Exists(has_posting))
+        .filter(Exists(has_usable_posting))
     )
 
 
@@ -60,8 +94,9 @@ def _search_terms(q: str) -> list[str]:
 
 
 def _uses_fulltext(q: str) -> bool:
-    terms = _search_terms(q)
-    return bool(terms) and all(len(term) >= FULLTEXT_MIN_TOKEN for term in terms)
+    """Whether every MySQL FULLTEXT word token can be indexed (length >= 3)."""
+    tokens = _WORD_RE.findall(q)
+    return bool(tokens) and all(len(token) >= FULLTEXT_MIN_TOKEN for token in tokens)
 
 
 def _with_search(queryset: QuerySet[Job], q: str) -> tuple[QuerySet[Job], bool]:
@@ -73,20 +108,14 @@ def _with_search(queryset: QuerySet[Job], q: str) -> tuple[QuerySet[Job], bool]:
     if not q:
         return queryset, False
     if _uses_fulltext(q):
-        queryset = queryset.annotate(
-            search_score=RawSQL(
-                "MATCH(title, company_name, description) AGAINST (%s IN NATURAL LANGUAGE MODE)",
-                [q],
-            )
-        ).filter(search_score__gt=0)
+        queryset = queryset.annotate(search_score=_fulltext_score(q)).filter(search_score__gt=0)
         return queryset, True
     for term in _search_terms(q):
         queryset = queryset.filter(Q(title__icontains=term) | Q(company_name__icontains=term))
     return queryset, False
 
 
-def filtered_jobs(query: ListingQuery, now: datetime) -> tuple[QuerySet[Job], bool]:
-    queryset = public_jobs(query.eligibilities or None)
+def _apply_filters(queryset: QuerySet[Job], query: ListingQuery, now: datetime) -> QuerySet[Job]:
     if query.tracks:
         queryset = queryset.filter(track__in=query.tracks)
     if query.roles:
@@ -98,20 +127,44 @@ def filtered_jobs(query: ListingQuery, now: datetime) -> tuple[QuerySet[Job], bo
     if query.posted_within is not None:
         cutoff = now - POSTED_WINDOWS[query.posted_within]
         queryset = queryset.filter(posted_at__gte=cutoff)
+    return queryset
 
-    queryset, fulltext = _with_search(queryset, query.q)
 
+def _order_jobs(
+    queryset: QuerySet[Job],
+    query: ListingQuery,
+    fulltext: bool,
+    now: datetime,
+) -> QuerySet[Job]:
     if query.sort == "relevance" and query.q and fulltext:
-        queryset = queryset.order_by(F("search_score").desc(), "-posted_at", "-id")
-    elif query.sort == "closing_soon":
-        queryset = queryset.order_by(F("closes_at").asc(nulls_last=True), "-posted_at", "-id")
-    elif query.sort == "salary_desc":
-        queryset = queryset.annotate(
+        return queryset.order_by(F("search_score").desc(), "-posted_at", "-id")
+    if query.sort == "closing_soon":
+        # Upcoming deadlines first; active jobs past their close date await the
+        # daily expiry sweep and must not outrank upcoming or open-ended roles.
+        closing_group = Case(
+            When(closes_at__gte=now, then=Value(0)),
+            When(closes_at__isnull=True, then=Value(1)),
+            default=Value(2),
+            output_field=IntegerField(),
+        )
+        return queryset.order_by(
+            closing_group,
+            F("closes_at").asc(nulls_last=True),
+            "-posted_at",
+            "-id",
+        )
+    if query.sort == "salary_desc":
+        return queryset.annotate(
             salary_key=Coalesce("salary_max", "salary_min", Value(-1))
         ).order_by("-salary_key", "-posted_at", "-id")
-    else:
-        queryset = queryset.order_by("-posted_at", "-id")
-    return queryset, fulltext
+    return queryset.order_by("-posted_at", "-id")
+
+
+def filtered_jobs(query: ListingQuery, now: datetime) -> tuple[QuerySet[Job], bool]:
+    queryset = public_jobs(query.eligibilities or None)
+    queryset = _apply_filters(queryset, query, now)
+    queryset, fulltext = _with_search(queryset, query.q)
+    return _order_jobs(queryset, query, fulltext, now), fulltext
 
 
 def primary_posting(postings: Iterable[Posting]) -> Posting | None:
@@ -124,6 +177,21 @@ def primary_posting(postings: Iterable[Posting]) -> Posting | None:
     if not items:
         return None
     return min(items, key=lambda p: (p.gone_at is not None, p.first_seen_at, p.pk))
+
+
+def public_posting(job_id: int) -> Posting | None:
+    """Primary posting for a publicly visible job, or ``None`` if it is not public."""
+    posting_order = (
+        Case(When(gone_at__isnull=True, then=Value(0)), default=Value(1)),
+        "first_seen_at",
+        "pk",
+    )
+    return (
+        Posting.objects.filter(job_id=job_id, job__in=public_jobs(ELIGIBILITIES))
+        .order_by(*posting_order)
+        .only("apply_url", "apply_url_status")
+        .first()
+    )
 
 
 def _iso(value: datetime | None) -> str | None:
