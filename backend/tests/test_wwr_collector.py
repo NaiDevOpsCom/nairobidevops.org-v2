@@ -5,10 +5,11 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
-from pydantic import HttpUrl, ValidationError
+from pydantic import ValidationError
 
 from apps.catalog.models import Source, SyncRun
 from apps.sources.budget import BudgetExhaustedError, consume
@@ -161,18 +162,20 @@ def test_normalized_posted_at_rejects_naive_datetime() -> None:
 
 
 def test_normalized_posted_at_normalizes_to_utc() -> None:
+    # Non-UTC aware input must be normalized to UTC.
     job = NormalizedJob.model_validate(
         {
             "external_id": "1",
             "title": "T",
             "company_name": "C",
             "url": "https://example.com/job/1",
-            "posted_at": datetime(2026, 12, 30, 8, 53, 56, tzinfo=UTC),
+            "posted_at": datetime(2026, 12, 30, 8, 53, 56, tzinfo=ZoneInfo("US/Eastern")),
             "is_remote": True,
             "source_slug": "weworkremotely",
         }
     )
     assert job.posted_at.tzinfo is not None
+    assert job.posted_at == datetime(2026, 12, 30, 13, 53, 56, tzinfo=UTC)
 
 
 # ── date parsing ─────────────────────────────────────────────────────────
@@ -200,42 +203,32 @@ def test_parse_publication_date_invalid_returns_none() -> None:
 def test_is_within_window_recent_item_accepted() -> None:
     now = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
     collector = RssCollector("weworkremotely", WWR_URL, make_run(make_source()), FakeHttpClient([]))
-    raw = RssItemRaw(
-        title="T",
-        link=HttpUrl("https://example.com/job/1"),
-        pub_date="Mon, 28 Dec 2026 12:00:00 GMT",
-    )
-    assert collector._is_within_window(raw, now) is True
+    pub_date = RssCollector._parse_publication_date("Mon, 28 Dec 2026 12:00:00 GMT")
+    assert pub_date is not None
+    assert collector._is_within_window(pub_date, now) is True
 
 
 def test_is_within_window_old_item_rejected() -> None:
     now = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
     collector = RssCollector("weworkremotely", WWR_URL, make_run(make_source()), FakeHttpClient([]))
     # 50 days ago -> outside 45-day window
-    raw = RssItemRaw(
-        title="T",
-        link=HttpUrl("https://example.com/job/2"),
-        pub_date="Mon, 11 Nov 2026 12:00:00 GMT",
-    )
-    assert collector._is_within_window(raw, now) is False
+    pub_date = RssCollector._parse_publication_date("Mon, 11 Nov 2026 12:00:00 GMT")
+    assert pub_date is not None
+    assert collector._is_within_window(pub_date, now) is False
 
 
 def test_is_within_window_missing_date_rejected() -> None:
     now = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
     collector = RssCollector("weworkremotely", WWR_URL, make_run(make_source()), FakeHttpClient([]))
-    raw = RssItemRaw(title="T", link=HttpUrl("https://example.com/job/3"))
-    assert collector._is_within_window(raw, now) is False
+    assert collector._is_within_window(None, now) is False
 
 
 def test_is_within_window_future_dated_rejected() -> None:
     now = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
     collector = RssCollector("weworkremotely", WWR_URL, make_run(make_source()), FakeHttpClient([]))
-    raw = RssItemRaw(
-        title="T",
-        link=HttpUrl("https://example.com/job/4"),
-        pub_date="Mon, 11 Jan 2027 12:00:00 GMT",  # ~11 days in the future
-    )
-    assert collector._is_within_window(raw, now) is False
+    pub_date = RssCollector._parse_publication_date("Mon, 11 Jan 2027 12:00:00 GMT")
+    assert pub_date is not None
+    assert collector._is_within_window(pub_date, now) is False
 
 
 # ── success path ─────────────────────────────────────────────────────────
@@ -257,6 +250,9 @@ def test_successful_collection_normalizes_all_records() -> None:
     assert len(result.jobs) == 3
     assert len(client.calls) == 1
     assert run.http_requests == 1
+    # The fetch used the collector's timeout and size cap.
+    assert client.calls[0]["timeout"] == 30.0
+    assert client.calls[0]["max_bytes"] == 4 * 1024 * 1024
 
     for job in result.jobs:
         assert isinstance(job, NormalizedJob)
@@ -333,8 +329,8 @@ def test_items_outside_rolling_window_are_skipped() -> None:
     assert len(result.jobs) == 0
 
 
-def test_missing_pubdate_item_skipped_not_rejected() -> None:
-    """An item without pubDate is skipped (outside window), not counted as rejected."""
+def test_missing_pubdate_item_is_rejected() -> None:
+    """An item without pubDate is rejected (malformed), not skipped."""
     source = make_source(limit=12)
     run = make_run(source)
     # One item with pubDate, one without
@@ -363,7 +359,7 @@ def test_missing_pubdate_item_skipped_not_rejected() -> None:
 
     assert result.fetched == 2
     assert result.accepted == 1
-    assert result.rejected == 0
+    assert result.rejected == 1  # missing pubDate is malformed
     assert result.jobs[0].external_id == "1"
 
 
@@ -542,6 +538,158 @@ def test_malformed_xml_raises_parse_error() -> None:
     with pytest.raises(SyntaxError):
         collector.collect()
     assert len(client.calls) == 1
+
+
+# ── security: XXE / entity expansion ───────────────────────────────────────
+
+
+def test_entity_expansion_is_rejected() -> None:
+    """defusedxml must reject XML entity expansion (billion-laughs style)."""
+    source = make_source(limit=12)
+    run = make_run(source)
+    body = b"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE rss [
+  <!ENTITY a "1234567890" >
+  <!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;" >
+  <!ENTITY c "&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;" >
+]>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <item>
+      <title>&c;</title>
+      <link>https://example.com/job/1</link>
+      <pubDate>Mon, 28 Dec 2026 12:00:00 GMT</pubDate>
+      <guid>1</guid>
+      <dc:creator>Co A</dc:creator>
+    </item>
+  </channel>
+</rss>"""
+    client = FakeHttpClient([HttpResponse(200, body)])
+    collector = RssCollector("weworkremotely", WWR_URL, run, client)
+
+    with pytest.raises(ValueError):
+        collector.collect()
+    assert len(client.calls) == 1
+
+
+# ── company prefix stripping ───────────────────────────────────────────────
+
+
+def test_company_prefix_stripped_from_title() -> None:
+    """A leading 'Company: ' or 'Company - ' prefix is stripped from the title."""
+    source = make_source(limit=12)
+    run = make_run(source)
+    body = b"""<?xml version="1.0" encoding="UTF-8" ?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <item>
+      <title>Acme Corp: Senior DevOps Engineer</title>
+      <link>https://example.com/job/1</link>
+      <pubDate>Mon, 28 Dec 2026 12:00:00 GMT</pubDate>
+      <guid>1</guid>
+      <dc:creator>Acme Corp</dc:creator>
+    </item>
+    <item>
+      <title>Globex - Platform Engineer</title>
+      <link>https://example.com/job/2</link>
+      <pubDate>Tue, 29 Dec 2026 08:30:00 GMT</pubDate>
+      <guid>2</guid>
+      <dc:creator>Globex Corporation</dc:creator>
+    </item>
+  </channel>
+</rss>"""
+    client = FakeHttpClient([HttpResponse(200, body)])
+    collector = RssCollector("weworkremotely", WWR_URL, run, client)
+
+    result = collector.collect()
+
+    assert result.fetched == 2
+    assert result.accepted == 2
+    assert result.jobs[0].title == "Senior DevOps Engineer"
+    assert result.jobs[0].company_name == "Acme Corp"
+    assert result.jobs[1].title == "Platform Engineer"
+    assert result.jobs[1].company_name == "Globex Corporation"
+
+
+# ── location extraction from category ──────────────────────────────────────
+
+
+def test_location_extracted_from_category_tag() -> None:
+    """A category tag that looks like a place becomes the job location."""
+    source = make_source(limit=12)
+    run = make_run(source)
+    body = b"""<?xml version="1.0" encoding="UTF-8" ?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <item>
+      <title>Senior DevOps Engineer</title>
+      <link>https://example.com/job/1</link>
+      <pubDate>Mon, 28 Dec 2026 12:00:00 GMT</pubDate>
+      <guid>1</guid>
+      <dc:creator>Co A</dc:creator>
+      <category>Nairobi</category>
+      <category>DevOps</category>
+    </item>
+  </channel>
+</rss>"""
+    client = FakeHttpClient([HttpResponse(200, body)])
+    collector = RssCollector("weworkremotely", WWR_URL, run, client)
+
+    result = collector.collect()
+
+    assert result.fetched == 1
+    assert result.accepted == 1
+    assert result.jobs[0].location == "Nairobi"
+
+
+def test_invalid_pubdate_is_rejected() -> None:
+    """An item with an unparseable pubDate is rejected as malformed."""
+    source = make_source(limit=12)
+    run = make_run(source)
+    body = b"""<?xml version="1.0" encoding="UTF-8" ?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <item>
+      <title>Bad Date Job</title>
+      <link>https://example.com/job/1</link>
+      <pubDate>not-a-date</pubDate>
+      <guid>1</guid>
+      <dc:creator>Co A</dc:creator>
+    </item>
+  </channel>
+</rss>"""
+    client = FakeHttpClient([HttpResponse(200, body)])
+    collector = RssCollector("weworkremotely", WWR_URL, run, client)
+
+    result = collector.collect()
+
+    assert result.fetched == 1
+    assert result.accepted == 0
+    assert result.rejected == 1
+    assert len(result.jobs) == 0
+
+
+# ── clock freezing: deterministic relative to fixture timestamps ───────────
+
+
+def test_successful_collection_deterministic_with_frozen_clock() -> None:
+    """With a frozen clock matching fixture timestamps, results are deterministic."""
+    now = datetime(2026, 12, 30, 15, 0, tzinfo=UTC)
+    source = make_source(limit=12)
+    run = make_run(source)
+    body = load_fixture("live.xml")
+    client = FakeHttpClient([HttpResponse(200, body)])
+    collector = RssCollector("weworkremotely", WWR_URL, run, client)
+
+    result = collector.collect(now=now)
+
+    assert result.fetched == 3
+    assert result.accepted == 3
+    assert result.rejected == 0
+    # All three fixture items (Dec 28-30, 2026) are within 45 days of Dec 29.
+    assert result.jobs[0].posted_at == datetime(2026, 12, 28, 12, 0, tzinfo=UTC)
+    assert result.jobs[1].posted_at == datetime(2026, 12, 29, 8, 30, tzinfo=UTC)
+    assert result.jobs[2].posted_at == datetime(2026, 12, 30, 14, 15, tzinfo=UTC)
 
 
 # ── pipeline wiring (L8 consumes NormalizedJob) ──────────────────────────

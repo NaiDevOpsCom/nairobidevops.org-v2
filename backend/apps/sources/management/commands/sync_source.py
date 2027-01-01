@@ -43,7 +43,7 @@ from apps.sources.budget import (
     record_skip,
 )
 from apps.sources.collector import CollectionResult, HttpxClient, RemotiveCollector
-from apps.sources.rss_collector import RssCollector
+from apps.sources.rss_collector import RssCollector, SafeFetchClient
 from apps.sources.schemas import (
     SourceConfig,
 )
@@ -118,6 +118,22 @@ class Command(MonitoredCommand):  # NOSONAR
         source = self._resolve_source(slug)
         config, source_url = self._load_config_and_url(slug, sources_dir)
         self._reject_unsupported_kind(source, slug)
+        # Reject kind drift between the Source row and the YAML config so a
+        # config change cannot cause the wrong parser to fetch the URL.
+        if config.kind != source.kind:
+            raise CommandError(
+                f"source {slug!r} kind drift: DB row has kind {source.kind!r} "
+                f"but config {slug}.yml declares kind {config.kind!r}"
+            )
+        # Rolling-window (RSS) sources must never expire jobs by absence.
+        # Reject any RSS row whose complete_snapshot flag is true.
+        if source.kind == Source.Kind.RSS and (
+            source.complete_snapshot or config.complete_snapshot
+        ):
+            raise CommandError(
+                f"source {slug!r} is RSS but complete_snapshot is true; "
+                f"rolling-window feeds must set complete_snapshot: false"
+            )
 
         # --- create the run (defaults to failed so a crash never looks ok)
         run = self._create_run(source)
@@ -192,7 +208,7 @@ class Command(MonitoredCommand):  # NOSONAR
                 source_slug=slug,
                 source_url=source_url,
                 run=run,
-                http_client=HttpxClient(),
+                http_client=SafeFetchClient(),
                 is_manual=manual,
             ).collect()
         return RemotiveCollector(

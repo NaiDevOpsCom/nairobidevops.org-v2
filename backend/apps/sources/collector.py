@@ -44,6 +44,12 @@ _TRANSIENT_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 _HTML_TAG = re.compile(r"<[^>]+>")
 
 
+def _backoff(attempt: int) -> None:
+    """Capped exponential backoff between attempts."""
+    delay = min(BACKOFF_BASE_SECONDS * (2 ** (attempt - 1)), BACKOFF_CAP_SECONDS)
+    time.sleep(delay)
+
+
 class HttpResponse:
     """A single HTTP response."""
 
@@ -82,6 +88,54 @@ class HttpxClient:
                 if len(body) > max_bytes:
                     raise ValueError(f"response body exceeds {max_bytes} bytes")
         return HttpResponse(status, body)
+
+
+def fetch_with_retry(
+    http_client: HttpClient,
+    url: str,
+    run: SyncRun,
+    *,
+    max_retries: int = MAX_RETRIES,
+    max_bytes: int = DEFAULT_MAX_BYTES,
+    timeout: float = REQUEST_TIMEOUT_SECONDS,
+    is_manual: bool = False,
+    transient_statuses: frozenset[int] = _TRANSIENT_STATUSES,
+    source_name: str = "collector",
+) -> bytes:
+    """Fetch ``url`` with retry, backoff and fetch-budget consumption.
+
+    Shared by all collectors (:class:`RemotiveCollector`, :class:`RssCollector`)
+    so retry and budget policy never diverge.
+
+    Each attempt consumes the fetch budget via :func:`apps.sources.budget.consume`
+    *before* the request is made. Network/transport errors and transient HTTP
+    statuses are retried with capped exponential backoff; permanent client
+    errors and size-cap violations fail immediately.
+    """
+    last_error = ""
+    for attempt in range(1, max_retries + 1):
+        reserved = is_manual or (attempt > 1)
+        consume(run, reserved=reserved)
+        try:
+            response = http_client.fetch(url, timeout=timeout, max_bytes=max_bytes)
+        except (httpx.HTTPError, OSError) as exc:
+            last_error = f"{type(exc).__name__}: {exc}"
+            if attempt < max_retries:
+                _backoff(attempt)
+            continue
+        except ValueError as exc:
+            # Size cap exceeded: not retryable.
+            raise RuntimeError(f"{source_name} collect failed: {exc}") from exc
+
+        if response.status >= 400:
+            last_error = f"HTTP {response.status}"
+            if response.status in transient_statuses and attempt < max_retries:
+                _backoff(attempt)
+                continue
+            raise RuntimeError(f"{source_name} collect failed: HTTP {response.status}")
+        return response.body
+
+    raise RuntimeError(f"{source_name} collect failed after {max_retries} attempts: {last_error}")
 
 
 @dataclass(frozen=True)
