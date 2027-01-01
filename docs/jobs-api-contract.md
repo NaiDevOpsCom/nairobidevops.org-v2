@@ -1,7 +1,8 @@
-# Jobs API contract (v0.3)
+# Jobs API contract (v0.4)
 
-Shared spec for the Django API (Task Plan L11) and the React listing (L15). Until L11 lands (see **Changes in v0.3** for what the stub may not do yet),
-`backend/apps/catalog/stub_api.py` serves seed data that follows this contract exactly.
+Shared spec for the Django API (Task Plan L11) and the React listing (L15). The
+database-backed implementation in `backend/apps/catalog/` serves this contract;
+the temporary stub has been removed.
 
 Base path: `/job/api`. Same origin everywhere (Vite proxy locally, Apache on the server). JSON only.
 
@@ -36,7 +37,7 @@ regression is covered by `resolveApiBase` and `fetchJobs` tests in
 | `eligibility` | csv of `africa_based,open_worldwide,unclear,restricted` | **Omitted = all except `restricted`.** The UI offers a default-off Restricted toggle; `restricted` only when asked for |
 | `experience` | single value: `junior`, `senior`, `lead`, `unspecified` | Derived from title tokens by `classify_experience()`; empty/absent = no filter |
 | `posted_within` | single value: `24h`, `7d`, `30d` | Based on `posted_at`; empty/absent = no filter |
-| `sort` | `newest` (default), `closing_soon`, `relevance` | `relevance` needs a non-empty `q`; without `q` it falls back to `newest`. `salary_desc` is not in the launch set (see **Proposed**) |
+| `sort` | `newest` (default), `closing_soon`, `relevance` | `relevance` needs a non-empty `q`; without `q` it falls back to `newest`. `salary_desc` is accepted temporarily for frontend compatibility, not as part of the launch set (see **Proposed**) |
 | `page` | integer, default 1 | Clamped to 1..200 |
 | `per_page` | integer, default 20 | Clamped to 1..50. Asking for 1000 returns 50 |
 
@@ -46,10 +47,9 @@ Each csv accepts at most 10 values. An unknown enum value (including `experience
 are never returned. `relevance` sorting without `q` is treated as `newest`, not an error.
 
 The `q` scope is title, company and description (the `job_search_ft` FULLTEXT index; tags are not
-indexed). Terms shorter than the FULLTEXT minimum (3 characters) fall back to `LIKE` on title and
+searched). Terms shorter than the FULLTEXT minimum (3 characters) fall back to `LIKE` on title and
 company only, ordered by `posted_at` descending; `sort=relevance` orders by FULLTEXT score
-descending, then `posted_at` descending. The temporary `stub_api.py` also matches tags for local
-development until L11A adds tag search to the real API.
+descending, then `posted_at` descending.
 
 ### Response 200
 
@@ -65,9 +65,18 @@ development until L11A adds tag search to the real API.
 
 - `stats` and `facets` describe **all publicly visible open jobs**, not the filtered result, so
   counts stay stable while the user filters. `total` is the filtered count.
-- `stats.last_synced_at` is the newest complete successful run across sources. The client turns it
-  into "5h ago" at render time.
-- `source_status[].status` is `ok`, `degraded` or `down`. The page names any source that is not `ok`.
+- The public universe is `status=active`, roles other than `Uncategorised`, at least one posting,
+  and the default eligibility set (`africa_based`, `open_worldwide`, `unclear`) unless
+  `eligibility=restricted` is requested explicitly. `open_count` is that universe's size;
+  `closing_this_week` counts public jobs whose `closes_at` falls after the current moment and
+  within the next 7 days.
+- `stats.last_synced_at` is the newest complete successful run across enabled, non-employer
+  sources. The client turns it into "5h ago" at render time.
+- `source_status` lists enabled, non-employer sources, ordered by slug. `source_status[].status` is
+  `ok`, `degraded` or `down`: `ok` requires the newest run to be a complete success within that
+  source's freshness limit; `down` means the newest run failed; everything else (stale, partial,
+  budget-skipped, anomalous or never synced) is `degraded`. It describes collector freshness, not
+  upstream site availability. It never includes error text or credentials.
 - `total_pages` is 0 when `total` is 0.
 
 ### Job
@@ -78,7 +87,7 @@ development until L11A adds tag search to the real API.
 | `slug` | string | |
 | `page_path` | string | `/job/<slug>`, the server-rendered page. A plain link, not a SPA route |
 | `apply_path` | string | `/job/out/<id>`, the tracked redirect. The only Apply target |
-| `is_affiliate` | boolean | Show "Affiliate link" beside Apply when true |
+| `is_affiliate` | boolean | Show "Affiliate link" beside Apply when true. Comes from the explicit source-level affiliate setting; affiliate URLs/IDs are never exposed |
 | `title`, `company` | string | Plain text |
 | `role_type` | string | |
 | `track` | enum | |
@@ -108,17 +117,39 @@ Not in the list payload on purpose: `description`, `apply_url` (the redirect hid
   A failure is never rendered as "no roles match".
 - Malformed individual jobs are dropped, never fatal.
 
-### Response headers
+### Response headers and errors
 
 `200`: `Cache-Control: public, max-age=30, s-maxage=60, stale-while-revalidate=120`, with a 60 s
 server cache keyed by the normalised query string.
+
+- Invalid query parameters return `400` with `{"error": "..."}` and `Cache-Control: no-store`.
+- Non-GET methods return `405`.
+- A database failure returns `503` with `{"error": "Service unavailable"}` and
+  `Cache-Control: no-store`; internal details stay in server logs.
+
+## `GET /job/api/stats`
+
+Returns the same `stats` and `facets` objects as `/job/api/jobs` for the same public universe:
+
+```json
+{
+  "stats":   { "open_count": 120, "closing_this_week": 9, "last_synced_at": "2026-11-22T10:00:00+00:00" },
+  "facets":  { "track": {"core": 40}, "eligibility": {"africa_based": 30}, "location_type": {}, "role_type": {} }
+}
+```
+
+It does not include `jobs`, pagination or `source_status`. Response headers are
+`Cache-Control: public, max-age=60, s-maxage=300` with a 5-minute server cache, version-bumped on
+job, source or sync-run changes. Database failures return the same generic `503` with `no-store`.
 
 ## `GET /job/out/<id>`
 
 Id only, never a URL. Responds 302 to the stored `http`/`https` apply URL with
 `Cache-Control: no-store`. Returns 404 if the id is unknown, the stored URL is not http(s), or its
-`apply_url_status` has failed validation. A link not yet checked is not a failure. Never fetches the
-target.
+`apply_url_status` has failed validation. A link not yet checked is not a failure. For a job with
+multiple postings, the listing's `source`/`is_affiliate` fields and this redirect both use the
+primary posting: an active sighting over a gone one, then earliest `first_seen_at`, then lowest id.
+Never fetches the target.
 
 ## Decisions recorded in issue #521
 
@@ -128,15 +159,24 @@ These answers update the contract and the frontend together; see PRD v5.0
 - **Experience level:** derived from titles by `classify_experience()`; stored as `experience_level`
   and filtered with the single-value `experience` param. No `mid` inference.
 - **Posted within:** supported by `posted_within=24h|7d|30d` in API and UI.
-- **Relevance sort:** supported with `sort=relevance` and non-empty `q`; real API uses FULLTEXT
-  scoring, stub uses a deterministic local score. Without `q` it falls back to `newest`.
+- **Relevance sort:** supported with `sort=relevance` and non-empty `q`; the API uses FULLTEXT
+  scoring. Without `q` it falls back to `newest`.
 - **Salary display:** confirmed — show `From X` / `Up to X` when only one bound is known.
 - **Role list:** frontend options come from `facets.role_type`, not a hardcoded enum;
   `Uncategorised` is never public.
 - **Restricted eligibility:** explicit default-off UI toggle; API still hides Restricted unless
   `eligibility=restricted` is requested.
 
-## Changes in v0.3
+## Changes in v0.4
+
+| Change | Code work |
+|---|---|
+| Database-backed `/job/api/jobs`, `/job/api/stats`, `/job/out/<id>`; stub removed | L11A / L12 |
+| Affiliate disclosure from an explicit persisted source flag; affiliate URLs are never public | L11A |
+| Tags are not searched by `q`; `LIKE` fallback is title/company only for short terms | L11A |
+| Server-side 503 hides database details | L11A |
+
+### Changes in v0.3
 
 | Change | Code work |
 |---|---|
@@ -147,9 +187,9 @@ These answers update the contract and the frontend together; see PRD v5.0
 ## Proposed, not yet in effect
 
 - **Remove `salary_desc` from launch (PRD section 10 excludes salary sorting).** Mixed currencies and
-  pay periods make raw sorting misleading. It is not part of the launch API contract; the current
-  `stub_api.py` and frontend still expose it temporarily and will be removed together in L11/L15.
-- **Defer tag search (L11A)** unless the PRD requires it for launch.
+  pay periods make raw sorting misleading. It is not part of the launch API contract; the backend
+  accepts it temporarily and it will be removed with the frontend in L15.
+- **Tag search remains deferred.** `q` does not search tags.
 
 ## Alignment with the PRD
 
@@ -159,4 +199,4 @@ Field names and types here (`last_synced_at`, `source_status[].status` with `dow
 
 ## Not built yet (L12 and later)
 
-`/job/<slug>` pages, `/job/api/stats`, `/job/health/freshness`.
+`/job/<slug>` server-rendered job pages.

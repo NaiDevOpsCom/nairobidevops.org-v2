@@ -80,6 +80,15 @@ def test_empty_urls_rejected() -> None:
         SourceConfig.model_validate(bad)
 
 
+def test_affiliate_flag_requires_explicit_opt_in() -> None:
+    with_url = SourceConfig.model_validate(
+        {**VALID_CONFIG, "affiliate_url": "https://remotive.com/"}
+    )
+    assert with_url.model_dump_for_source()["is_affiliate"] is False
+    opted_in = SourceConfig.model_validate({**VALID_CONFIG, "affiliate": True})
+    assert opted_in.model_dump_for_source()["is_affiliate"] is True
+
+
 def test_duplicate_slug_detected_across_files(tmp_path: Path) -> None:
     (tmp_path / "a.yml").write_text(
         yaml.safe_dump({**VALID_CONFIG, "slug": "shared"}), encoding="utf-8"
@@ -129,6 +138,15 @@ class TestSyncSourcesCommand:
         assert source.freshness_limit_hours == 9
         assert source.complete_snapshot is True
         assert source.attribution == "via Remotive"
+        assert source.is_affiliate is False
+
+    def test_sync_sources_persists_affiliate_opt_in(self, tmp_path: Path) -> None:
+        sources_dir = _write_sources(
+            tmp_path,
+            {"remotive.yml": {**VALID_CONFIG, "affiliate": True}},
+        )
+        call_command("sync_sources", "--sources-dir", str(sources_dir))
+        assert Source.objects.get(slug="remotive").is_affiliate is True
 
     def test_sync_sources_updates_without_duplicating(self, tmp_path: Path) -> None:
         sources_dir = _write_sources(tmp_path, {"remotive.yml": VALID_CONFIG})

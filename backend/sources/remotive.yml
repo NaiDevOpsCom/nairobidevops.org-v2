@@ -22,5 +22,6 @@ field_map:
 complete_snapshot: true
 attribution: "via Remotive"
 affiliate_url: "https://remotive.com/"
+affiliate: true
 terms_url: "https://remotive.com/terms"
 robots_result: "allowed"

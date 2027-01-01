@@ -47,8 +47,9 @@ the YAML into the `Source` row without ever overwriting health fields.
 | `name`, `kind`, `runner` | DB + YAML | yes | `kind`/`runner` must match `Source.Kind`/`Source.Runner` |
 | `daily_fetch_limit`, `freshness_limit_hours` | DB + YAML | yes | fetch budget + freshness SLO |
 | `complete_snapshot` | DB + YAML | yes | `false` for rolling RSS feeds |
+| `affiliate` | DB (`is_affiliate`) + YAML | yes | explicit opt-in for the public "Affiliate link" disclosure; defaults to `false` |
 | `attribution`, `terms_url` | DB + YAML | yes | display + legal |
-| `urls`, `response_key`, `field_map`, `schedule`, `affiliate_url` | YAML only | no | how to fetch and map the response |
+| `urls`, `response_key`, `field_map`, `schedule`, `affiliate_url` | YAML only | no | how to fetch and map the response; `affiliate_url` is homepage metadata and never proves affiliation or appears in public JSON |
 | `enabled`, `health`, `last_success_at`, `robots_checked_at`, `robots_result` | DB only | **never** | runtime/health, owned by the collector |
 
 The loader intentionally never writes the health/runtime fields so a bad config sync can never corrupt a source's observed health.
@@ -66,6 +67,7 @@ Key validation rules:
 - `response_key` — required when `kind == api_json`; the key in the JSON response holding the job list.
 - `schedule` — non-empty cron expression.
 - `daily_fetch_limit` / `freshness_limit_hours` — must be `>= 0`.
+- `affiliate` — boolean, defaults to `false`; persisted as `source.is_affiliate` for the API's disclosure flag.
 - Duplicate slugs across files are rejected.
 
 ## 4. The launch sources
@@ -94,6 +96,7 @@ field_map:
   posted_at: publication_date
 complete_snapshot: true
 attribution: "via Remotive"
+affiliate: true
 affiliate_url: "https://remotive.com/"
 terms_url: "https://remotive.com/terms"
 robots_result: "allowed"
@@ -101,6 +104,7 @@ robots_result: "allowed"
 
 - `daily_fetch_limit: 4` — Remotive's published cap; the scheduler may use only 3 (1 fetch reserved for retry/manual per the fetch-budget rule).
 - `complete_snapshot: true` — jobs expire by absence.
+- `affiliate: true` — explicit disclosure flag for outbound posting links; `affiliate_url` alone never sets it.
 
 ### `backend/sources/weworkremotely.yml`
 
@@ -209,6 +213,7 @@ The acceptance criterion for L07A: **adding a generic-kind source needs only a Y
 - [ ] `response_key` is present when `kind == api_json`.
 - [ ] `urls` is non-empty.
 - [ ] `sync_sources` does not overwrite pre-set health fields (see test `test_sync_sources_never_overwrites_health_fields`).
+- [ ] `affiliate` is only `true` when outbound posting links genuinely carry an affiliate relationship.
 - [ ] `ruff check`, `ruff format --check`, and `mypy --strict` pass.
 - [ ] `docs/backend/source-configuration.md` updated if the schema changed.
 

@@ -1,18 +1,21 @@
-"""
-Contract tests for docs/jobs-api-contract.md (v0.3).
+"""Contract tests for docs/jobs-api-contract.md (v0.4).
 
-These complement tests/test_stub_api.py by asserting the wire contract itself:
-response envelope, Job fields, clamping/validation rules and the tracked redirect
-guarantees. They run against the temporary stub API in local settings; L11 will
-run the same contract against the real database-backed API.
+These run against the real database-backed API, not the removed stub.
 """
 
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from typing import Any
 
+import pytest
 from django.test import Client
+from django.utils import timezone
+
+from tests.jobs_api_support import make_job, make_run, make_source
+
+pytestmark = pytest.mark.django_db
 
 JOB_FIELDS = {
     "id",
@@ -57,6 +60,40 @@ LOCATION_TYPES = {"africa_remote", "africa_onsite", "international_remote"}
 SOURCE_STATUSES = {"ok", "degraded", "down"}
 
 
+@pytest.fixture
+def sample_data() -> dict[str, Any]:
+    now = timezone.now()
+    remotive = make_source("remotive", name="Remotive", is_affiliate=True)
+    wwr = make_source("weworkremotely", name="We Work Remotely")
+    make_run(remotive)
+    make_run(wwr)
+    job = make_job(
+        remotive,
+        title="Senior DevOps Engineer",
+        company="Safaricom",
+        posted_at=now - timedelta(hours=1),
+        closes_at=now + timedelta(days=3),
+        apply_url="https://remotive.com/jobs/1",
+    )
+    make_job(
+        wwr,
+        title="Cloud Security Engineer",
+        company="SecureCo",
+        track="security",
+        role_type="Security",
+        eligibility="open_worldwide",
+        location_type="international_remote",
+        posted_at=now - timedelta(hours=2),
+        apply_url="https://weworkremotely.com/jobs/2",
+    )
+    return {"job": job, "sources": [remotive, wwr]}
+
+
+@pytest.fixture(autouse=True)
+def _use_sample_data(sample_data: dict[str, Any]) -> None:
+    return None
+
+
 def get_json(path: str) -> tuple[int, dict[str, Any], str | None]:
     response = Client().get(path)
     body: dict[str, Any] = json.loads(response.content)
@@ -74,7 +111,7 @@ def test_success_envelope_contract() -> None:
     assert isinstance(body["total"], int) and body["total"] >= len(body["jobs"])
     assert isinstance(body["total_pages"], int)
     assert cache_control is not None
-    assert "no-store" in cache_control, f"unexpected Cache-Control: {cache_control}"
+    assert "public" in cache_control and "max-age=30" in cache_control
 
     stats = body["stats"]
     assert {"open_count", "closing_this_week", "last_synced_at"} <= stats.keys()
@@ -130,8 +167,6 @@ def test_query_is_truncated_at_100_chars_not_rejected() -> None:
     status, body, _ = get_json(f"/api/jobs?q={'a' * 150}")
     assert status == 200
     assert "jobs" in body
-    # A query longer than MAX_Q (100) is truncated, not rejected: the same
-    # results as a 100-char query must be returned.
     _, truncated, _ = get_json(f"/api/jobs?q={'a' * 100}")
     assert body["jobs"] == truncated["jobs"]
     assert body["total"] == truncated["total"]
@@ -167,9 +202,10 @@ def test_invalid_parameters_return_400_with_error_message() -> None:
         "role_type=" + ",".join(["SRE"] * 11),
     ]
     for query in bad_queries:
-        status, body, _ = get_json(f"/api/jobs?{query}")
+        status, body, cache = get_json(f"/api/jobs?{query}")
         assert status == 400, query
         assert isinstance(body.get("error"), str), query
+        assert cache == "no-store"
 
 
 def test_relevance_without_query_falls_back_to_newest() -> None:
@@ -180,10 +216,11 @@ def test_relevance_without_query_falls_back_to_newest() -> None:
     assert [job["id"] for job in relevance["jobs"]] == [job["id"] for job in newest["jobs"]]
 
 
-def test_out_redirect_contract() -> None:
-    ok = Client().get("/out/1")
+def test_out_redirect_contract(sample_data: dict[str, Any]) -> None:
+    job = sample_data["job"]
+    ok = Client().get(f"/out/{job.pk}")
     assert ok.status_code == 302
-    assert ok["Location"].startswith(("http://", "https://"))
+    assert ok["Location"] == "https://remotive.com/jobs/1"
     assert ok["Cache-Control"] == "no-store"
 
     missing = Client().get("/out/99999")

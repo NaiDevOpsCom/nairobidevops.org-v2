@@ -2,7 +2,7 @@
 
 A modern, responsive web application for the Nairobi DevOps Community. Built with React, TypeScript, Vite, and Tailwind CSS, with a Django jobs backend in `backend/`.
 
-> **Backend status:** `backend/` contains the Django jobs backend scaffold (`docs/task-plan.md` steps L1–L6): settings, `/job` mount parity, models and migrations, the role classifier, and eligibility rules. Collectors, the ingest pipeline, the real public API, and the job pages are not implemented yet (L4a and L7 onwards). The public jobs endpoints are a temporary local-only stub serving fixed seed data.
+> **Backend status:** `backend/` includes settings, `/job` mount parity, models and migrations, the ingest pipeline and collectors, and the database-backed public jobs API (`/job/api/jobs`, `/job/api/stats`, `/job/out/<id>`) with its health endpoints. Server-rendered job pages are still to come (L12); the frontend listing is unchanged.
 
 ---
 
@@ -66,9 +66,8 @@ The `backend/` directory contains the Django jobs backend scaffold. See [`backen
 - **Product reference**: [`docs/ndc-job-prd.md`](./docs/ndc-job-prd.md) and [`docs/jobs-api-contract.md`](./docs/jobs-api-contract.md) define the jobs-board product behaviour and API contract.
 
 - **Stack**: Python 3.12, Django 5.2, MySQL 8.0 (`utf8mb4`, strict mode), PyMySQL
-- **Implemented**: settings for `local`/`staging`/`production`, `/job` mount parity, models and migrations, role classifier, eligibility rules, `MonitoredCommand` utilities, `/job/health` endpoint
-- **Not yet implemented**: collectors, ingest pipeline, real public jobs API, job pages (L4a, L7 onwards)
-- **Temporary jobs API stub**: `apps/catalog/stub_api.py` serves fixed seed data matching [`docs/jobs-api-contract.md`](./docs/jobs-api-contract.md) so the frontend can be developed before the real API exists. It is enabled in local settings only (`JOBS_API_STUB_ENABLED=true`) and is off by default in staging and production. It will be deleted when L11 replaces it with the database-backed API.
+- **Implemented**: settings for `local`/`staging`/`production`, `/job` mount parity, models and migrations, role classifier, eligibility rules, `MonitoredCommand` utilities, collectors, ingest pipeline, `/job/health` and freshness endpoints, and the database-backed public jobs API (`/job/api/jobs`, `/job/api/stats`, `/job/out/<id>`) following [`docs/jobs-api-contract.md`](./docs/jobs-api-contract.md)
+- **Not yet implemented**: server-rendered job pages (L12) and remaining submission/notification workflows
 - **Jobs board**: reads the jobs API through `VITE_API_URL`, defaulting to the same-origin `/job/api` path. Locally, the Vite dev server proxies `/job` to Django at `http://127.0.0.1:8000`. When the API is unreachable, the jobs page shows saved results or an error state with a **Retry** button.
 - **Cloudinary and Luma**: these use the PHP proxies in `frontend/client/public/api/`, which are part of the frontend deploy and are independent of the Django backend.
 - **CI/CD**: `.github/workflows/project-checks.yml` runs the root/frontend checks and the backend gate (with MySQL 8) on pull requests and pushes to `main` and `pre-staging`, plus `workflow_dispatch`. The backend deploy workflows (`deploy-backend-prod.yml`, `deploy-backend-staging.yml`) remain deactivated (`workflow_dispatch` only) until the backend is ready for deployment.

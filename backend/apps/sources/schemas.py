@@ -73,6 +73,9 @@ class SourceConfig(BaseModel):
     complete_snapshot: bool = True
     attribution: str | None = None
     affiliate_url: HttpUrl | None = None
+    # Opt-in disclosure flag. Presence of affiliate_url alone does not prove
+    # that a source's outbound posting links are monetised.
+    affiliate: bool = False
     terms_url: HttpUrl | None = None
     robots_result: str | None = None
 
@@ -154,7 +157,8 @@ class SourceConfig(BaseModel):
         Explicitly excludes runtime/health fields that the loader must never
         overwrite (``health``, ``last_success_at``, ``robots_checked_at``,
         ``robots_result``) and fields that have no DB column (``schedule``,
-        ``field_map``, ``affiliate_url``).
+        ``field_map``, ``affiliate_url``). The explicit ``affiliate`` opt-in is
+        persisted as ``is_affiliate``.
         """
         return {
             "name": self.name,
@@ -163,6 +167,7 @@ class SourceConfig(BaseModel):
             "complete_snapshot": self.complete_snapshot,
             "daily_fetch_limit": self.daily_fetch_limit,
             "freshness_limit_hours": self.freshness_limit_hours,
+            "is_affiliate": self.affiliate,
             "attribution": self.attribution or "",
             "terms_url": str(self.terms_url) if self.terms_url else "",
         }

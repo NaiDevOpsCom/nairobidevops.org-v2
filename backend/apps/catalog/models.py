@@ -53,6 +53,12 @@ class Source(models.Model):
     freshness_limit_hours = models.PositiveSmallIntegerField(
         default=7, help_text="Newest complete run must be younger than this (Remotive: 9)"
     )
+    # Explicit, operator-controlled disclosure flag. It is not inferred from
+    # ``affiliate_url``: a homepage link does not prove that posting links are monetised.
+    is_affiliate = models.BooleanField(
+        default=False,
+        help_text="Posting links from this source carry an affiliate relationship",
+    )
     health = models.CharField(max_length=10, choices=Health, default=Health.OK)
     last_success_at = models.DateTimeField(null=True, blank=True)
     robots_checked_at = models.DateTimeField(null=True, blank=True)
