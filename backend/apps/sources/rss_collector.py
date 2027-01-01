@@ -83,7 +83,14 @@ class SafeFetchClient:
 
     def fetch(self, url: str, *, timeout: float, max_bytes: int) -> HttpResponse:
         try:
-            result = safe_fetch(url, timeout=timeout, deadline_seconds=timeout, max_bytes=max_bytes)
+            # Clamp to netsafe's safety limits so a stalled feed cannot occupy
+            # a worker for 30 seconds per retry.
+            result = safe_fetch(
+                url,
+                timeout=min(timeout, 5.0),
+                deadline_seconds=min(timeout, 15.0),
+                max_bytes=max_bytes,
+            )
         except ResponseTooLargeError as exc:
             # Size cap exceeded: not retryable.
             raise ValueError(str(exc)) from exc
@@ -328,20 +335,19 @@ class RssCollector:
     def _extract_location(category: str | list[str] | None) -> str | None:
         """Best-effort extraction of a location from RSS category tags.
 
-        WWR RSS does not provide a structured location field. Category tags
-        that look like place names (cities, countries) are returned as the
-        location so geographically restricted jobs carry their restrictions
-        into eligibility evaluation.
+        WWR RSS does not provide a structured location field. Only category
+        tags that positively match a known city or country are returned as the
+        location, so geographically restricted jobs carry their restrictions
+        into eligibility evaluation. Ordinary role/category tags (DevOps,
+        Infrastructure, ...) are deliberately not treated as locations.
         """
         cats = record_category_list(category)
         if not cats:
             return None
-        # Return the first category that is not obviously a job type/role.
         for cat in cats:
             lower = cat.lower().strip()
-            if lower in _NON_LOCATION_TERMS:
-                continue
-            return cat.strip()
+            if lower in _KNOWN_PLACES:
+                return cat.strip()
         return None
 
     @staticmethod
@@ -358,42 +364,82 @@ class RssCollector:
         return dt.astimezone(UTC)
 
 
-# Place names that should not be treated as locations when found in category
-# tags (they are job types, roles, or work arrangements).
-_NON_LOCATION_TERMS = frozenset(
+# Known city/country names positively recognized as RSS category locations.
+# WWR RSS does not provide a structured location field, so only tags that
+# match this list are carried into NormalizedJob.location. Ordinary role and
+# category tags (DevOps, Infrastructure, remote, ...) are not locations.
+_KNOWN_PLACES = frozenset(
     {
-        "full-time",
-        "part-time",
-        "contract",
-        "freelance",
-        "internship",
-        "remote",
-        "onsite",
-        "hybrid",
-        "temporary",
-        "permanent",
-        "entry level",
-        "mid level",
-        "senior level",
-        "executive",
-        "director",
-        "manager",
-        "engineer",
-        "developer",
-        "designer",
-        "analyst",
-        "consultant",
-        "specialist",
-        "coordinator",
-        "administrator",
-        "architect",
-        "lead",
-        "staff",
-        "principal",
-        "junior",
-        "senior",
-        "mid-level",
-        "midlevel",
+        # African countries (primary focus of the board)
+        "kenya",
+        "nigeria",
+        "ghana",
+        "south africa",
+        "egypt",
+        "morocco",
+        "ethiopia",
+        "uganda",
+        "tanzania",
+        "rwanda",
+        "senegal",
+        "cameroon",
+        "mali",
+        "zambia",
+        "zimbabwe",
+        "botswana",
+        "namibia",
+        "mozambique",
+        "angola",
+        "ivory coast",
+        "tunisia",
+        "algeria",
+        "libya",
+        "sudan",
+        "congo",
+        "liberia",
+        "sierra leone",
+        "gambia",
+        "guinea",
+        "malawi",
+        "drc",
+        # African cities
+        "nairobi",
+        "mombasa",
+        "kisumu",
+        "lagos",
+        "abuja",
+        "kano",
+        "ibadan",
+        "accra",
+        "kumasi",
+        "cape town",
+        "johannesburg",
+        "pretoria",
+        "durban",
+        "cairo",
+        "alexandria",
+        "casablanca",
+        "rabat",
+        "tunis",
+        "kigali",
+        "kampala",
+        "entebbe",
+        "dar es salaam",
+        "dodoma",
+        "addis ababa",
+        "dakar",
+        "lusaka",
+        "harare",
+        "maputo",
+        "luanda",
+        "windhoek",
+        "gaborone",
+        "lilongwe",
+        "kinshasa",
+        "douala",
+        "yaounde",
+        "khartoum",
+        "tripoli",
     }
 )
 

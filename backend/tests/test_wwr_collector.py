@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -162,14 +161,15 @@ def test_normalized_posted_at_rejects_naive_datetime() -> None:
 
 
 def test_normalized_posted_at_normalizes_to_utc() -> None:
-    # Non-UTC aware input must be normalized to UTC.
+    # Non-UTC aware input must be normalized to UTC. Use a fixed offset
+    # (not ZoneInfo) so the test does not depend on the system tz database.
     job = NormalizedJob.model_validate(
         {
             "external_id": "1",
             "title": "T",
             "company_name": "C",
             "url": "https://example.com/job/1",
-            "posted_at": datetime(2026, 12, 30, 8, 53, 56, tzinfo=ZoneInfo("US/Eastern")),
+            "posted_at": datetime(2026, 12, 30, 8, 53, 56, tzinfo=timezone(timedelta(hours=-5))),
             "is_remote": True,
             "source_slug": "weworkremotely",
         }
