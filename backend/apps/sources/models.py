@@ -86,8 +86,8 @@ class RemotiveResponse(BaseModel):
 
 
 # Required fields (title, link) must be present; a record missing any of them
-# is malformed and dropped by the collector. Unknown fields are ignored and
-# string fields are bounded to match catalog column lengths.
+# is malformed and dropped by the collector. Unknown fields are ignored. Only
+# title is length-bounded (matching the catalog Job.title column).
 class RssItemRaw(BaseModel):
     """One RSS item element exactly as a source feed returns it."""
 
