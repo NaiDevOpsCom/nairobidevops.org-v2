@@ -1,12 +1,13 @@
 # NDC Jobs Backend (Django)
 
-Task Plan v3.1 through **L08B**: settings, mount parity, models and migrations, the role
-classifier and eligibility rules, fetch budget and source configuration/Remotive collector (L7), the
-pure ingest pipeline (L08A) and database dedupe (L08B). Shared utilities, health endpoints, cache
-and the admin foundation are also present. Still to come: `sync_source`/`SyncRun` orchestration
-(L08C), anomaly breaker (L08D), expiry (L09), We Work Remotely collector (L10), the real jobs
-API/pages (L11/L12/L15), remaining commands and notifications/submissions (L14/L16). Source of
-truth: System Design v2.1, Task Plan v3.1.
+Task Plan v3.1 through **L11A**: settings, mount parity, models and migrations, the role classifier
+and eligibility rules, fetch budget and source configuration/Remotive and We Work Remotely
+collectors (L7/L10), ingest pipeline (L08A), dedupe (L08B), sync orchestration and anomaly breaker
+(L08C/L08D), expiry (L09), and the database-backed public jobs API with statistics, facets, source
+health and tracked redirect (L11A). Shared utilities, health endpoints, cache and the admin
+foundation are also present. Still to come: server-rendered job pages (L12),
+remaining commands and notifications/submissions (L14/L16), and the frontend listing rewrite (L15).
+Source of truth: System Design v2.1, Task Plan v3.1.
 
 ## What is in the scaffold
 
@@ -16,8 +17,8 @@ truth: System Design v2.1, Task Plan v3.1.
 | `config/settings/` | `base`, `local`, `production` (used for staging and production). Selected by `DJANGO_ENV` |
 | `config/urls.py` | Secret-path admin first, catalog routes, slug catch-all reserved for last |
 | `apps/common/` | `MonitoredCommand` (heartbeat, `GET_LOCK`, JSON log line), `heartbeat.ping`, `check_setup`, `netsafe.safe_fetch`, rate limiting, cache keys/versioning, disk usage |
-| `apps/catalog/` | Models/migrations, admin and moderation, `/health` and freshness endpoints, stub API, cache invalidation signals |
-| `apps/sources/` | Source configuration schema/loader, daily fetch budget, Remotive collector and normalized-job contract. We Work Remotely arrives in L10 |
+| `apps/catalog/` | Models/migrations, admin and moderation, `/health` and freshness endpoints, jobs API (`api_params`, `api_queries`, `api_views`), cache invalidation signals |
+| `apps/sources/` | Source configuration schema/loader, daily fetch budget, Remotive and We Work Remotely collectors (L7/L10) and normalized-job contract |
 | `apps/ingest/` | Pure L08A pipeline (`validate`, `normalize`, `classify`, `eligibility`, `pipeline`) and database-aware L08B `dedupe` |
 | `apps/{notify,stats,submissions}/` | Models/admin shells; notification and submission workflows arrive later |
 | `deploy/passenger_wsgi.py.example` | Template for the server app root (Phase D, do not deploy yet) |
@@ -165,9 +166,9 @@ MySQL 8 authentication.
 
 ## Next steps (docs/task-plan.md)
 
-L08C `sync_source` and `SyncRun` orchestration, then L08D anomaly breaker, L09 expiry, L10 We Work
-Remotely collector, L11/L12 real API and pages, and the remaining L14/L16 commands and submission
-workflows. The admin foundation is already in place (TOTP and remaining queues land later).
+L12 server-rendered job pages (`/job/<slug>`, JSON-LD, sitemap), the remaining L14/L16 commands and
+submission workflows, and the L15 frontend rewrite against the database-backed API. The admin
+foundation is already in place (TOTP and remaining queues land later).
 
 ## Rate limiting (L4a)
 
@@ -305,9 +306,8 @@ Full rules, field mapping and test matrix: [`docs/backend/deduplication.md`](../
 
 `Job.experience_level` is derived from the title by the pure function
 `apps.ingest.classify.classify_experience(title)`; it is title-only (no years data) and returns
-`junior`, `senior`, `lead`, or `unspecified` (never `mid`). L09 ingestion must populate it for real
-jobs. The temporary stub API also derives it with `classify_experience` so local filtering
-(`?experience=...`) matches the production shape.
+`junior`, `senior`, `lead`, or `unspecified` (never `mid`). Ingest stores it on the job and the
+jobs API filters it with `?experience=...`.
 
 ## Admin (L13)
 

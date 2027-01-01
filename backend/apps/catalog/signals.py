@@ -15,10 +15,21 @@ from django.dispatch import receiver
 
 from apps.common import cachekeys
 
-from .models import Job
+from .models import Job, Source, SyncRun
 
 
 @receiver(post_save, sender=Job, dispatch_uid="catalog.job_saved_bump_cache")
 @receiver(post_delete, sender=Job, dispatch_uid="catalog.job_deleted_bump_cache")
 def bump_cache_version(sender: type[Job], using: str, **kwargs: Any) -> None:
+    cachekeys.bump_version_on_commit(using=using)
+
+
+@receiver(post_save, sender=Source, dispatch_uid="catalog.source_saved_bump_cache")
+@receiver(post_delete, sender=Source, dispatch_uid="catalog.source_deleted_bump_cache")
+@receiver(post_save, sender=SyncRun, dispatch_uid="catalog.syncrun_saved_bump_cache")
+@receiver(post_delete, sender=SyncRun, dispatch_uid="catalog.syncrun_deleted_bump_cache")
+def bump_source_cache_version(
+    sender: type[Source] | type[SyncRun], using: str, **kwargs: Any
+) -> None:
+    """Source health and ``last_synced_at`` change even when no Job row changes."""
     cachekeys.bump_version_on_commit(using=using)

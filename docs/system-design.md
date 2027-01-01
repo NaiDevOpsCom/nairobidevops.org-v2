@@ -237,7 +237,7 @@ flowchart TD
 
 - **`job`** is the canonical record: unique `slug`, `dedup_key`, `track`, `role_type`, `eligibility` plus stored evidence, `verified`, `status`, salary fields, timestamps, `stripped_at`.
 - **`posting`** is one source listing: unique `(source_id, external_id)`, `source_url`, `apply_url`, `apply_url_status`, `payload_hash`, `raw_payload`, `first_seen_at`, `last_seen_at`, `missing_runs`, `gone_at`.
-- **`source`** holds health fields, `daily_fetch_limit` (Remotive 4), `freshness_limit_hours`, and the robots and terms check result.
+- **`source`** holds health fields, `daily_fetch_limit` (Remotive 4), `freshness_limit_hours`, the robots and terms check result, and the explicit `is_affiliate` disclosure flag (never inferred from `affiliate_url`).
 - **`sync_run`**: `status` is `success`, `partial`, `failed` or `skipped_budget`. `complete` is true only if every sub-request succeeded **and** no anomaly was raised. Fields: `http_requests` (used by the fetch budget), `fetched`, `accepted`, `rejected`, `would_expire`, `anomaly` (null or `count_drop`, `reject_ratio`, `mass_expiry`), `accepted_by` (admin override).
 - **`notification`** has a unique key on `(channel, kind, period_key, topic_id)` so double runs are harmless.
 - **`email_outbox`**: `id`, `idempotency_key` (unique), `kind` (`submission_confirm`, `submission_decision`), `to_email`, `subject`, `body_text`, `status` (`pending`, `sent`, `failed`, `dead`), `attempts`, `next_attempt_at`, `last_error`, `created_at`, `sent_at`.

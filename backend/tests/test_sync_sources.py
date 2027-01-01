@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import importlib
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
 import yaml
+from django.apps import apps as django_apps
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from pydantic import ValidationError
@@ -14,6 +16,7 @@ from pydantic import ValidationError
 from apps.catalog.models import Source
 from apps.common.netsafe import FetchResult
 from apps.sources.schemas import SourceConfig
+from config.bootstrap import BASE_DIR
 
 VALID_CONFIG = {
     "slug": "remotive",
@@ -80,6 +83,20 @@ def test_empty_urls_rejected() -> None:
         SourceConfig.model_validate(bad)
 
 
+def test_affiliate_flag_requires_explicit_opt_in() -> None:
+    with_url = SourceConfig.model_validate(
+        {**VALID_CONFIG, "affiliate_url": "https://remotive.com/"}
+    )
+    assert with_url.model_dump_for_source()["is_affiliate"] is False
+    opted_in = SourceConfig.model_validate({**VALID_CONFIG, "affiliate": True})
+    assert opted_in.model_dump_for_source()["is_affiliate"] is True
+
+
+def test_shipped_remotive_config_opts_into_affiliate_flag() -> None:
+    raw = yaml.safe_load((BASE_DIR / "sources" / "remotive.yml").read_text(encoding="utf-8"))
+    assert SourceConfig.model_validate(raw).affiliate is True
+
+
 def test_duplicate_slug_detected_across_files(tmp_path: Path) -> None:
     (tmp_path / "a.yml").write_text(
         yaml.safe_dump({**VALID_CONFIG, "slug": "shared"}), encoding="utf-8"
@@ -129,6 +146,34 @@ class TestSyncSourcesCommand:
         assert source.freshness_limit_hours == 9
         assert source.complete_snapshot is True
         assert source.attribution == "via Remotive"
+        assert source.is_affiliate is False
+
+    def test_sync_sources_persists_affiliate_opt_in(self, tmp_path: Path) -> None:
+        sources_dir = _write_sources(
+            tmp_path,
+            {"remotive.yml": {**VALID_CONFIG, "affiliate": True}},
+        )
+        call_command("sync_sources", "--sources-dir", str(sources_dir))
+        assert Source.objects.get(slug="remotive").is_affiliate is True
+
+    def test_affiliate_migration_backfills_known_sources(self) -> None:
+        migration = importlib.import_module("apps.catalog.migrations.0005_source_affiliate")
+        remotive = Source.objects.create(
+            slug="remotive", name="Remotive", kind=Source.Kind.API_JSON
+        )
+        other = Source.objects.create(
+            slug="weworkremotely", name="We Work Remotely", kind=Source.Kind.RSS
+        )
+
+        migration.mark_known_affiliate_sources(django_apps, None)
+        remotive.refresh_from_db()
+        other.refresh_from_db()
+        assert remotive.is_affiliate is True
+        assert other.is_affiliate is False
+
+        migration.unmark_known_affiliate_sources(django_apps, None)
+        remotive.refresh_from_db()
+        assert remotive.is_affiliate is False
 
     def test_sync_sources_updates_without_duplicating(self, tmp_path: Path) -> None:
         sources_dir = _write_sources(tmp_path, {"remotive.yml": VALID_CONFIG})
