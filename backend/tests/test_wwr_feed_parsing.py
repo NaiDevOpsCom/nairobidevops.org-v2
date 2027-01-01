@@ -144,10 +144,10 @@ def test_normalized_posted_at_normalizes_to_utc() -> None:
 
 
 def test_parse_publication_date_rfc822_to_utc() -> None:
-    result = RssCollector._parse_publication_date("Mon, 28 Dec 2026 12:00:00 GMT")
+    result = RssCollector._parse_publication_date("Mon, 28 Dec 2026 07:00:00 -0500")
     assert result is not None
-    assert result.tzinfo is not None
-    assert result.hour == 12
+    assert result == datetime(2026, 12, 28, 12, 0, tzinfo=UTC)
+    assert result.tzinfo is UTC
 
 
 def test_parse_publication_date_none_returns_none() -> None:
