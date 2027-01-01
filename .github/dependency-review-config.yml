@@ -59,6 +59,11 @@ allow-dependencies-licenses:
   # permissive open-source license and is accepted as low-risk for the
   # backend. Track for removal if pydantic stops depending on it.
   - "pkg:pypi/typing-extensions@4.16.0"
+  # defusedxml@0.7.1 — added for safe RSS XML parsing (L10, backend/requirements.in).
+  # Reports license "PSF-2.0", which is not in allow-licenses. PSF-2.0 is a
+  # permissive open-source license and is accepted as low-risk for the backend.
+  # Track for removal if defusedxml is replaced or its license is allowed.
+  - "pkg:pypi/defusedxml@0.7.1"
   # Exception: Dependency Review license check, semgrep@1.190.0
   # (.security/requirements-semgrep.txt), "LGPL-2.1-or-later".
   # Impact: SAST security tooling used in CI and locally via .security/scripts/scan-all.sh; not shipped with the application.
